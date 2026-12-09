@@ -18,7 +18,8 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 - [x] Delta-time trace (laps aligned by GPS position, not integrated distance) and a track map
       coloured by who was faster in each mini-sector
 - [x] Corner-by-corner table: minimum speed, braking points, throttle application and time gained
-- [ ] Compare a driver's laps across a stint, not only the fastest
+- [x] Compare explicitly chosen laps, including the same driver's laps across a stint;
+      FastF1/OpenF1 adapters, tyre-age labels and shareable selections
 
 ## 3. `undercut`: pit-stop strategy explorer (done)
 
@@ -42,6 +43,8 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 - [x] Replay mode: step through a past race lap by lap as if it were live, with every chart
       updating, so the whole live pipeline can be built and tested on any weekend
 - [x] Timing tower, race trace, positions, tyre stints, degradation so far and clean-lap pace
+- [x] Lap-end closing trends for selected drivers against the car ahead, with clean-window guards
+      and a constant-rate estimate to a one-second interval (not live intervals or DRS status)
 - [x] Race-control messages, track status and weather alongside the charts
 - [x] Mark safety car and VSC periods on the race trace
 - [x] Replay sprints as well as Grands Prix
@@ -79,6 +82,10 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
       `Live sim` causal replay mode with MultiViewer-style race-control ticker
 - [ ] Real-time live event integration during an active 2027 Grand Prix weekend (requires an
       F1 TV subscription login for FastF1's `SignalRClient` or a paid OpenF1 real-time API plan)
+- [ ] Broadcast delay control with a shared timestamped buffer and one display cursor for timing,
+      race control, radio, tyres and derived models; show a warm-up state when history is insufficient
+- [ ] Separate ingestion from Streamlit sessions: one collector writes versioned shared snapshots;
+      measure upstream calls, serialization time, memory and concurrent-reader behaviour
 - [x] Public deployment on Streamlit Community Cloud (https://gridpulse-racing.streamlit.app/)
 
 ## 8. Multi-series: DTM (first release)
@@ -105,3 +112,22 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 - [x] DTM weekend points impact, points-only rank movement and before/after lead comparison;
       missing allocations suppress incomplete cumulative claims
 - [ ] Broader real-device and screen-reader usability sessions (current checks use responsive browser widths)
+
+## 10. Optimisation sequence
+
+1. **Closing trends (implemented):** open Gaps → Closing trends. Only current and earlier laps
+   contribute. Four consecutive valid green-flag laps are required for a three-transition mean;
+   pit entry/exit, passes between the pair, missing timing and inaccurate laps suppress the result.
+   A positive rate means gaining. The one-second horizon assumes constant pace and is neither
+   DRS eligibility nor an overtake prediction; estimates beyond the remaining distance are labelled.
+2. **Broadcast sync:** add a 0–60 s display delay to real Live mode after timestamped buffering.
+   Use the same delayed snapshot everywhere; never show the newest snapshot while warming up.
+   Verify slider changes, reconnects, session changes and delayed SC/radio before live use.
+3. **Shared ingestion:** extract the poller into a worker with immutable snapshot reads and
+   bounded retention. Keep the existing shared TTL cache until a measured replacement is ready.
+4. **Model depth:** separate track evolution from tyre age using same-lap observations across
+   cars, with identifiability checks and out-of-sample validation. Add live intervals/location
+   only after access and timestamp quality are verified.
+
+Onboard already supports chosen laps and same-driver comparisons. Improve those paths rather
+than duplicating the picker. Live polling exists locally, but active-weekend validation remains open.

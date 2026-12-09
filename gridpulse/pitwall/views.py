@@ -10,6 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from gridpulse.pitwall import charts, driver_picker, explain, radar_view, tables, ui
+from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
 from gridpulse.pitwall.timing import stint_timeline
 from gridpulse.radio import transcribe, translate
@@ -29,6 +30,37 @@ from gridpulse.undercut.window import (
     laps_to_catch,
     stay_out_time,
 )
+
+
+def closing_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str]) -> None:
+    """Lap-end evidence, deliberately separate from live intervals and DRS status."""
+    with st.expander("Closing trends · selected drivers"):
+        ui.note("Measured at the timing line, not live car positions. Positive closing means gaining on "
+                "the car ahead, averaged over the last 3 lap transitions. The 1-second estimate assumes "
+                "that rate continues; it does not predict DRS eligibility or an overtake.")
+        trends = closing_trends(race.laps, tower, lap, focus)
+        if trends.empty:
+            ui.note("No clean trend yet for the selected drivers. Both cars need 4 consecutive timed green laps "
+                    "in the same order, with no pit entry or exit. Missing or inaccurate timing is excluded.")
+            return
+        shown = trends.copy()
+        names = explain.names(race)
+        for column in ("Driver", "Ahead"):
+            shown[column] = shown[column].map(lambda driver: names.get(driver, driver))
+        shown["LapsToOneSecond"] = [
+            "Within 1 s at line" if pd.notna(n) and n == 0 else
+            f"~{int(n)} laps" if pd.notna(n) and n <= race.total_laps - lap else
+            "Not before finish" if pd.notna(n) else "Not closing"
+            for n in shown["LapsToOneSecond"]
+        ]
+        st.dataframe(
+            shown.rename(columns={"Ahead": "Car ahead", "Gap": "Gap at line (s)",
+                                  "ClosingPerLap": "Closing (s/lap)",
+                                  "LapsToOneSecond": "To 1-second range"}),
+            hide_index=True, width="stretch",
+            column_config={"Gap at line (s)": st.column_config.NumberColumn(format="%.2f"),
+                           "Closing (s/lap)": st.column_config.NumberColumn(format="%+.2f")},
+        )
 
 
 def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int, focus: list[str]) -> None:

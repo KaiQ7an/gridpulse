@@ -453,6 +453,7 @@ def race_view(race: RaceData) -> None:
             gaps = race.gaps[race.gaps["LapNumber"] <= lap]
             fig = charts.gap_chart(gaps, focus, race.team_colors, race.total_laps)
             st.plotly_chart(charts.readable(charts.shade_periods(fig, periods, lap), race.full_names), width="stretch", key="chart_trace")
+            views.closing_view(race, tower, lap, focus)
         elif view == "Positions":
             ui.note("Running order at the end of each lap.")
             fig = charts.position_chart(laps, focus, race.team_colors, race.total_laps)
