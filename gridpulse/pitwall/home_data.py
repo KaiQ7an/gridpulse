@@ -53,7 +53,7 @@ def weekends(year: int, today: str) -> list[dict]:
                          'page': 'DTM', 'params': {'year': str(year), 'view': 'weekend', 'event': str(event['round']),
                                                   'session': 'race-1'},
                          'summary': f'{len(races)} races · qualifying · weekend overview',
-                         'source': f'Official DTM snapshot · fetched {season["fetched_at"][:10]}',
+                         'source': f'DTM snapshot · {season["fetched_at"][:10]}',
                          'races': races})
     return sorted(rows, key=lambda r: (r['date'], r['series'], r['round']), reverse=True)
 

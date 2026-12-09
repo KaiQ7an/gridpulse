@@ -137,8 +137,8 @@ def stop_comparison(race, tower, lap, driver, compound, wait, delta):
                     '<span class="stop"></span><span class="fresh"></span></div>'
                     f'<p>Current tyres: {float(current.TyreAge) + k:.0f} laps old at the stop. '
                     f'Fresh {html.escape(compound.lower())} tyres: {finish_age} racing laps after the stop.</p></div>')
-    comparison = (f'{abs(delta):.1f} seconds {"less" if delta < 0 else "more"} modelled time' if wait == 3
-                  else 'Baseline selected · try the other timing')
+    comparison = (f'{delta:+.1f} s · {abs(delta):.1f} seconds {"less" if delta < 0 else "more"} modelled time'
+                  if wait == 3 else 'Baseline selected · try the other timing')
     st.html('<section class="lesson-visual" aria-label="Compare the two tyre plans">'
             f'<div class="lesson-axis"><span>Now · lap {lap}</span><span>Finish · lap {end}</span></div>'
             + ''.join(rows) + f'<div class="lesson-feedback" role="status">{html.escape(comparison)}</div>'

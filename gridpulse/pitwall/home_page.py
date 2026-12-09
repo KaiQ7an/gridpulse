@@ -144,6 +144,25 @@ def series_cards(pages: dict, year: int, rows: list[dict]):
                         st.page_link(pages['Race replay'], label=moment.question, query_params=moment.params,
                                      help=moment.context, icon=':material/play_arrow:')
                         st.caption(moment.context)
+            else:
+                latest_dtm = next((e for e in reversed(dtm_season['events'])
+                                   if any(s['kind'] == 'race' and s['rows'] for s in e['sessions'])), None)
+                dtm_highlights = [
+                    (f'{dtm_year} title fight: standings & points progress',
+                     'Drivers, teams & manufacturers', {'year': str(dtm_year), 'view': 'championship'}),
+                    *((f"Latest weekend: {latest_dtm['name']}",
+                       f"{latest_dtm['country']} · qualifying & both races",
+                       {'year': str(dtm_year), 'view': 'weekend', 'event': str(latest_dtm['round']),
+                        'session': 'race-1'}) for _ in ([1] if latest_dtm else [])),
+                    ('Compare drivers across the season',
+                     f'Points, wins, podiums & car models · {dtm_year}', {'year': str(dtm_year), 'view': 'compare'}),
+                ]
+                st.html('<div class="home-featured-caption">Featured DTM highlights</div>')
+                with st.container(key='home-dtm-moments'):
+                    for title, context, params in dtm_highlights:
+                        st.page_link(pages['DTM'], label=title, query_params=params,
+                                     help=context, icon=':material/arrow_forward:')
+                        st.caption(context)
             st.html('<div class="home-series-meta">' + ''.join(f'<div><b>{n}</b><small>{esc(label)}</small></div>' for n, label in counts) + '</div>')
             for page, label, params in links[1:]:
                 st.page_link(pages[page], label=label, icon=':material/north_east:',

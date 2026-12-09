@@ -29,6 +29,11 @@ MANUFACTURERS = {"Mercedes": "Mercedes-AMG", "BMW M": "BMW", "BMW-Motorsport": "
                  "Audi-Sport": "Audi", "Aston Martin Racing": "Aston Martin", "Mclaren": "McLaren", "mclaren": "McLaren"}
 
 
+def clean_name(value: str) -> str:
+    """Strip stray upstream trailing underscores from driver display names."""
+    return str(value).rstrip("_").strip()
+
+
 def key(value: str) -> str:
     text = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z0-9]+", "-", text).strip("-")
@@ -59,10 +64,10 @@ def normalize(year: int, results: dict, standings: dict, calendar: dict,
     names = {}
     for driver in drivers.get("drivers", []):
         first, last = driver.get("firstName", ""), driver.get("lastName", "")
-        names[key(f"{last} {first}")] = f"{first} {last}".strip()
+        names[key(f"{last} {first}")] = clean_name(f"{first} {last}")
 
     def display(raw):
-        return names.get(key(raw), raw)  # retain official spelling if the catalogue has no match
+        return clean_name(names.get(key(raw), raw))  # retain official spelling if the catalogue has no match
 
     events = {}
     for item in calendar.get("events", []):
@@ -163,7 +168,16 @@ def fetch(year: int) -> dict:
 def saved(year: int) -> dict:
     if year not in YEARS:
         raise ValueError("Unsupported DTM season")
-    return json.loads((ROOT / f"{year}.json").read_text())
+    season = json.loads((ROOT / f"{year}.json").read_text())
+    for entry in season.get("standings", {}).get("drivers", []):
+        if "name" in entry:
+            entry["name"] = clean_name(entry["name"])
+    for event in season.get("events", []):
+        for session in event.get("sessions", []):
+            for row in session.get("rows", []):
+                if "name" in row:
+                    row["name"] = clean_name(row["name"])
+    return season
 
 
 def race_rows(season: dict) -> pd.DataFrame:

@@ -116,7 +116,7 @@ def loading(title: str, detail: str):
 def header(eyebrow: str, title: str, sub: str = "", title_html: str | None = None) -> None:
     st.html(
         f'<div class="pl-eyebrow">{html.escape(eyebrow)}</div>'
-        f'<div class="pl-title">{title_html or html.escape(title)}</div>'
+        f'<h1 class="pl-title">{title_html or html.escape(title)}</h1>'
         + (f'<div class="pl-sub">{html.escape(sub)}</div>' if sub else "")
     )
 

@@ -193,7 +193,7 @@ def _plan(race: RaceData, tower: pd.DataFrame, model, lap: int, loss: float, dri
 
 
 def catch_text(race: RaceData, tower: pd.DataFrame, model, lap: int, loss: float, rejoin) -> str:
-    """"in 4 laps": how long a car stopping now would take to close on the car it rejoins behind."""
+    """"4 laps": how long a car stopping now would take to close on the car it rejoins behind."""
     if not rejoin.CarAhead or model is None or rejoin.Driver not in model.base or rejoin.CarAhead not in model.base:
         return "–"
     best, _ = _plan(race, tower, model, lap, loss, rejoin.Driver)
@@ -202,7 +202,7 @@ def catch_text(race: RaceData, tower: pd.DataFrame, model, lap: int, loss: float
         return "–"
     n = laps_to_catch(model, rejoin.Driver, best["Compound"], 0, rejoin.CarAhead, ahead_compound, ahead_age,
                       rejoin.GapAhead, race.total_laps - lap)
-    return "not before the flag" if n is None else f"in {n} lap{'s' if n != 1 else ''}"
+    return "Not before flag" if n is None else f"{n} lap{'s' if n != 1 else ''}"
 
 
 def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str], loss: float, model) -> None:
@@ -334,21 +334,34 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
             proj = proj[proj["Driver"].isin(focus)]
         if model is not None and model.prior_only:
             ui.note("Rejoin positions use the current gaps. Catch estimates wait for observed pace from both drivers.")
+        def short_gap(code: str, gap: float) -> str:
+            if not code:
+                return "–"
+            label = race.last_names.get(code) or explain.name(race, code)
+            return f"{label} {gap:.1f}s"
+
         st.dataframe(
             pd.DataFrame(
                 {
                     "Driver": proj["Driver"].map(explain.names(race)),
-                    "Now": "P" + proj["Now"].astype(str),
-                    "Rejoins": "P" + proj["Rejoin"].astype(str),
-                    "Behind": [f"{explain.name(race, c)} by {g:.1f} s" if c else "–" for c, g in zip(proj["CarAhead"], proj["GapAhead"])],
-                    "Catches them": [catch_text(race, tower, model, lap, loss, r) for r in proj.itertuples()],
-                    "Ahead of": [f"{explain.name(race, c)} by {g:.1f} s" if c else "–" for c, g in zip(proj["CarBehind"], proj["GapBehind"])],
+                    "Pos": [f"P{int(now)} → P{int(rejoin)}" for now, rejoin in zip(proj["Now"], proj["Rejoin"])],
+                    "Behind": [short_gap(c, g) for c, g in zip(proj["CarAhead"], proj["GapAhead"])],
+                    "Catch in": [catch_text(race, tower, model, lap, loss, r) for r in proj.itertuples()],
+                    "Ahead of": [short_gap(c, g) for c, g in zip(proj["CarBehind"], proj["GapBehind"])],
                 }
             ),
             hide_index=True,
             width="stretch",
-            column_config={"Catches them": st.column_config.TextColumn(
-                help="Laps on new tyres until the gap to the car ahead is closed, from the tyre model below")},
+            column_config={
+                "Driver": st.column_config.TextColumn(width=106),
+                "Pos": st.column_config.TextColumn(width=62),
+                "Behind": st.column_config.TextColumn(width=96),
+                "Catch in": st.column_config.TextColumn(
+                    width=62,
+                    help="Laps on new tyres until the gap to the car ahead is closed, from the tyre model below",
+                ),
+                "Ahead of": st.column_config.TextColumn(width=98),
+            },
         )
 
     with st.expander("Advanced strategy · undercut radar & past battles"):

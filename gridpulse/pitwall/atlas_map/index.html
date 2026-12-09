@@ -54,6 +54,8 @@
     @media(max-width:650px) { .intro { top:24%; left:6%; max-width:60% } .intro h1 { font-size:32px; letter-spacing:-1px; margin:11px 0 }
       .intro p,.intro .count { display:none } .corner { font-size:8px } .bottom { max-width:62%; line-height:1.6 }
       .pin text { font-size:9px } }
+    @media(max-width:520px) { .intro { top:28px; left:5%; transform:none; max-width:90% }
+      .intro h1 { font-size:25px; margin:6px 0 0 } .top { left:16px; top:12px } .bottom { left:16px; max-width:54% } }
     @media(max-width:650px) { #preview { top:12%;left:6%;transform:none;max-width:88%;width:88%;padding:12px;background:#0e1725ee;border:1px solid #3c5068;border-radius:7px;z-index:4 }
       #preview h2 { font-size:20px;margin:6px 0 }#preview .name{margin:0}.preview-grid{gap:12px;margin-top:8px;padding-top:8px;grid-template-columns:repeat(4,1fr)}
       #preview .record{display:none}#preview-open{margin-top:9px;padding:6px 10px}#preview-close{top:4px;right:5px} }
@@ -144,10 +146,10 @@
   function coordinates(c){return projection([c.lon,c.lat])}
   function draw(){
     if(!args||!world)return;
-    const global=args.region==='world',compact=!!args.selected,narrow=width<650;
+    const global=args.region==='world',compact=!!args.selected,narrow=width<650,tight=width<520;
     if(global){
       projection=d3.geoOrthographic().rotate(rotation).clipAngle(90).precision(.5)
-        .translate([width*(narrow?.57:.69),height*(narrow?.64:.52)]).scale(Math.min(width*(narrow?.48:.335),height*.44)*zoom);
+        .translate([width*(tight?.53:narrow?.57:.69),height*(tight?.66:narrow?.64:.52)]).scale(Math.min(width*(tight?.41:narrow?.48:.335),height*(tight?.39:.44))*zoom);
     }else{
       const r=args.regions[args.region],b=r.bounds;
       projection=d3.geoMercator().center(r.center).scale(1).translate([0,0]);

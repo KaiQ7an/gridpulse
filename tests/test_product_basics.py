@@ -118,3 +118,40 @@ else:
     assert not at.exception
     assert at.session_state['view'] == 'Messages'
     assert at.selectbox(key='view_more').value == 'Messages'
+
+
+def test_dtm_driver_names_strip_upstream_underscores_and_distinguish_unranked_entrants(monkeypatch):
+    from gridpulse.drivers.profiles import profile
+    from gridpulse.dtm import data
+
+    season = data.saved(2026)
+    engelhart = next(r for r in season['standings']['drivers'] if r['key'] == 'engelhart-christian')
+    assert engelhart['name'] == 'Christian Engelhart'
+    assert profile('dtm', 'engelhart-christian')['name'] == 'Christian Engelhart'
+    assert profile('dtm', 'engelhart-christian')['slug'] == 'christian-engelhart_'
+
+    monkeypatch.setenv('GRIDPULSE_OFFLINE', '1')
+    at = AppTest.from_string('from gridpulse.pitwall.dtm_page import render\nrender()', default_timeout=60)
+    at.query_params.update(year='2026', view='championship')
+    at.run()
+    assert not at.exception
+    markup = ''.join(h.proto.body for h in at.get('html'))
+    assert '<h1 class="pl-title">' in markup
+    assert '22 ranked drivers (23 race entrants)' in markup
+
+
+def test_pit_window_chart_keeps_window_label_clear_of_legend():
+    import pandas as pd
+
+    from gridpulse.pitwall.charts import pit_window_chart
+
+    window = pd.DataFrame([
+        {'Compound': 'SOFT', 'LapsMore': 1, 'Lost': 2.0, 'LostLow': 1.0, 'LostHigh': 3.0},
+        {'Compound': 'SOFT', 'LapsMore': 2, 'Lost': 0.0, 'LostLow': -0.8, 'LostHigh': 0.8},
+        {'Compound': 'SOFT', 'LapsMore': 3, 'Lost': 0.5, 'LostLow': -0.4, 'LostHigh': 1.4},
+    ])
+    best = pd.Series({'Compound': 'SOFT', 'From': 2, 'To': 3})
+    fig = pit_window_chart(window, 18, 50, best)
+    assert fig.layout.yaxis.title.text == 'Time vs reference (s)'
+    within = next(a for a in fig.layout.annotations if a.text == 'within 1 s')
+    assert within.yshift < 0

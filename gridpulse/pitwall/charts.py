@@ -368,7 +368,8 @@ def pit_window_chart(window: pd.DataFrame, lap: int, total_laps: int, best, actu
         ))
     fig.add_vrect(x0=lap + best["From"] - 0.5, x1=lap + best["To"] + 0.5, line_width=0, layer="below",
                   fillcolor=COMPOUND_COLORS.get(best["Compound"], "#888888"), opacity=0.12,
-                  annotation_text="within 1 s", annotation_position="top left", annotation_font_size=10)
+                  annotation_text="within 1 s", annotation_position="top left", annotation_font_size=10,
+                  annotation=dict(yshift=-8))
     if stay_lost is not None and stay_lost < 20:
         fig.add_hline(y=stay_lost, line=dict(color=CONTEXT_GREY, width=1.5, dash="dash"),
                       annotation_text="no more stops", annotation_position="top right", annotation_font_size=10)
@@ -377,12 +378,12 @@ def pit_window_chart(window: pd.DataFrame, lap: int, total_laps: int, best, actu
                       annotation_text=f"actual stop, lap {actual}", annotation_position="bottom right",
                       annotation_font=dict(size=10, color="#E10600"))
     top = min(15.0, float(window["Lost"].max())) if len(window) else 10.0
-    fig.update_layout(height=320, margin=dict(l=10, r=20, t=30, b=10), hovermode="x unified",
-                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig.update_layout(height=320, margin=dict(l=10, r=20, t=38, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.03, x=0))
     plotstyle.apply(fig)
     fig.update_xaxes(title="Stop at the end of lap", range=[lap + 0.5, total_laps + 0.5])
     bottom = min(-0.3, max(-5.0, float(window['LostLow'].min()))) if ranges else -0.3
-    fig.update_yaxes(title="Time vs selected reference (s)", range=[bottom, max(top, 3.0)], zeroline=True,
+    fig.update_yaxes(title="Time vs reference (s)", range=[bottom, max(top, 3.0)], zeroline=True,
                      zerolinecolor=plotstyle.AXIS)
     return fig
 

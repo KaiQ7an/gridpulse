@@ -30,6 +30,7 @@ def test_clean_root_is_home_and_never_builds_a_race_or_fetches_data(monkeypatch)
     at = AppTest.from_string('from gridpulse.pitwall.app import main\nmain()', default_timeout=60).run()
     assert not at.exception
     assert 'Choose your series' in text(at) and 'Around the paddock' in text(at)
+    assert 'Featured strategy moments' in text(at) and 'Featured DTM highlights' in text(at)
     assert 'Formula 1' in text(at) and 'DTM' in text(at)
     assert len(at.slider) == 0
     assert at.toggle(key='home_show_results').value is False

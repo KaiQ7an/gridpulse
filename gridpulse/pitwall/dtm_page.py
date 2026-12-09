@@ -137,7 +137,11 @@ def render():
     if ss.dtm_view == "championship":
         races = data.race_rows(season)
         race_count = sum(s["kind"] == "race" for e in season["events"] for s in e["sessions"])
-        ui.note(f'{len(season["events"])} weekends · {race_count} races · {races.driver.nunique()} drivers · '
+        ranked = len(season["standings"]["drivers"])
+        entrants = races.driver.nunique()
+        drivers_label = (f"{ranked} ranked drivers ({entrants} race entrants)"
+                         if ranked != entrants else f"{entrants} drivers")
+        ui.note(f'{len(season["events"])} weekends · {race_count} races · {drivers_label} · '
                 f'{len(team_data.car_entries(season))} car entries · {races.manufacturer.nunique()} manufacturers')
     stamp = datetime.fromisoformat(season["fetched_at"]).strftime("%d %b %Y, %H:%M UTC")
     if ss.dtm_view != 'championship':
@@ -195,7 +199,7 @@ def points_chart(season: dict, selected: list[str], category="drivers") -> go.Fi
     fig.update_layout(height=420, margin=dict(l=10, r=10, t=15, b=10), hovermode="x unified",
                       legend=dict(orientation="h", y=-0.2), uirevision=f"dtm-{season['year']}-{category}")
     fig.update_xaxes(title="Race (two per weekend)", dtick=1)
-    fig.update_yaxes(title="Cumulative published points", rangemode="tozero")
+    fig.update_yaxes(title="Cumulative points", rangemode="tozero")
     plotstyle.apply(fig)
     return fig
 

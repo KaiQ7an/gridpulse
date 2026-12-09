@@ -15,7 +15,15 @@ def catalog(series: str) -> dict:
 
 
 def profile(series: str, driver: str) -> dict:
-    return catalog(series).get(driver, {})
+    entry = catalog(series).get(driver, {})
+    name = entry.get("name")
+    if not isinstance(name, str) or not name.endswith("_"):
+        return entry
+    cleaned = name.rstrip("_").strip()
+    updated = {**entry, "name": cleaned}
+    if isinstance(entry.get("intro"), str):
+        updated["intro"] = entry["intro"].replace(name, cleaned)
+    return updated
 
 
 def birth_date(value: str) -> str:

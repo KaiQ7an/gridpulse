@@ -238,28 +238,30 @@ def replay_controls(total_laps: int) -> None:
         st.slider("Lap", 1, total_laps, key="lap", disabled=ss.playing, label_visibility="collapsed", width="stretch")
 
 
-def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int) -> None:
+def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int,
+                 names: dict[str, str] | None = None) -> None:
     leader = tower.loc[0, "Driver"]
     status = race.lap_status.get(lap, "Unknown")
     lead_time = race.lead_times.get(lap)
     weather = weather_at(race, lead_time) if lead_time is not None else None
+    names = names if names is not None else explain.names(race)
 
     timed = fastest_lap_candidates(laps)
     fastest = timed.loc[timed["LapTime"].idxmin()] if not timed.empty else None
 
     stats = [
         ui.stat("Lap", f"{lap}", small=f"/ {race.total_laps}"),
-        ui.stat("Leader", "", value_html=ui.driver_dot(race.team_colors.get(leader, "#999")) + html.escape(explain.name(race, leader))),
+        ui.stat("Leader", "", value_html=ui.driver_dot(race.team_colors.get(leader, "#999")) + html.escape(names.get(leader, leader))),
         ui.stat("Track", "", value_html=ui.status_pill(status)),
         ui.stat(
             "Fastest lap", "–" if fastest is None else "",
             value_html=None if fastest is None else
-            ui.driver_dot(race.team_colors.get(fastest["Driver"], "#999")) + html.escape(explain.name(race, fastest["Driver"]))
+            ui.driver_dot(race.team_colors.get(fastest["Driver"], "#999")) + html.escape(names.get(fastest["Driver"], fastest["Driver"]))
             + f' <span style="color:#A855F7">{format_lap_time(fastest["LapTime"])}</span>',
             small=f"L{int(fastest['LapNumber'])}" if fastest is not None else "",
         ),
     ]
-    details = ui.sector_stats(fastest_sectors(laps, top=3), race.team_colors, include_empty=True, names=explain.names(race))
+    details = ui.sector_stats(fastest_sectors(laps, top=3), race.team_colors, include_empty=True, names=names)
     if weather is not None:
         for label, column in (("Track temp", "TrackTemp"), ("Air temp", "AirTemp")):
             value = weather.get(column)
@@ -316,6 +318,16 @@ def notify(race: RaceData, lap: int) -> None:
         ui.notifications(ss.notes)
 
 
+def _tower_for(race: RaceData, lap: int) -> pd.DataFrame:
+    cache = st.session_state.setdefault("tower_cache", {})
+    key = (id(race.laps), st.session_state.get("race_key"), lap)
+    if key not in cache:
+        if len(cache) >= 4:
+            cache.pop(next(iter(cache)))
+        cache[key] = timing_tower(race.laps, lap, race.retired, race.entrants, stops=race.stops)
+    return cache[key]
+
+
 def race_view(race: RaceData) -> None:
     ss = st.session_state
     pending = ss.pop("timeline_jump", None)
@@ -339,7 +351,9 @@ def race_view(race: RaceData) -> None:
 
     laps = race.laps[race.laps["LapNumber"] <= lap]
     periods = neutralised_periods(laps)
-    tower = timing_tower(race.laps, lap, race.retired, race.entrants, stops=race.stops)
+    tower = _tower_for(race, lap)
+    before_tower = _tower_for(race, lap - 1) if lap > 1 else None
+    display_names = explain.names(race)
     context = explain.prepare(race, tower, lap) if ss.view == 'Strategy' else None
     # Answer the visitor's question before the detailed status and two-column workbench.
     styles.inject('learn.css')
@@ -360,7 +374,7 @@ def race_view(race: RaceData) -> None:
             '<b>SC / VSC</b>: safety car / virtual safety car. Cars on track slow down, '
             'so a pit stop usually costs less time relative to them.</p>'
             '<p>Play advances timing and data lap by lap; this replay does not contain race video.</p></details></div>')
-    status_strip(race, laps, tower, lap)
+    status_strip(race, laps, tower, lap, names=display_names)
     with st.expander("Race event timeline", expanded=False):
         events = known_events(race.events, lap, ss.no_spoilers)
         action = event_timeline(events, lap, race.total_laps, ss.no_spoilers, key=f"timeline-{ss.race_key}")
@@ -381,7 +395,8 @@ def race_view(race: RaceData) -> None:
         on_radio = set(race.radio.loc[race.radio["Lap"] == lap, "Driver"])
         banner = neutralised_banner(race.lap_status, lap)
         clicked = tower_component(tower, race.team_colors, lap, move_ms, on_radio, focus, banner,
-                                  places_gained(race, tower, lap), year=race.year, names=explain.names(race))
+                                  places_gained(race, tower, lap, before_tower=before_tower),
+                                  year=race.year, names=display_names)
         if isinstance(clicked, dict) and clicked.get("driver") in set(race.entrants["Driver"]) \
                 and clicked.get("id") != ss.get("tower_click"):
             ss.tower_click = clicked.get("id")
@@ -398,7 +413,7 @@ def race_view(race: RaceData) -> None:
                 st.plotly_chart(charts.circuit_map(race.track), width="stretch", key="chart_circuit",
                                 config={"displayModeBar": False, "staticPlot": True})
             with list_col:
-                ui.sector_list(fastest_sectors(laps, top=2), race.team_colors, names=explain.names(race))
+                ui.sector_list(fastest_sectors(laps, top=2), race.team_colors, names=display_names)
 
     with left, st.expander('Read the timing tower · names, tyres & gaps'):
         st.caption('Gap: seconds behind the leader. Interval: seconds behind the next car. '
@@ -443,17 +458,18 @@ def race_view(race: RaceData) -> None:
         ui.label("Race feed")
         feed = with_radio(race.events, race.radio, lap).iloc[::-1]
         shown_feed = feed.head(9).copy()
-        display_names = explain.names(race)
         shown_feed['Text'] = shown_feed.Text.map(lambda value: explain.expand_codes(value, display_names))
         ui.race_feed(explain.situation(race, tower, lap), shown_feed, lap)
     sync_replay_link(race)
     browser_memory.write()
 
 
-def places_gained(race: RaceData, tower: pd.DataFrame, lap: int) -> dict[str, int]:
+def places_gained(race: RaceData, tower: pd.DataFrame, lap: int, *,
+                  before_tower: pd.DataFrame | None = None) -> dict[str, int]:
     """Places each running car gained (+) or lost (-) on this lap; on lap 1, against the grid."""
     if lap > 1:
-        before = timing_tower(race.laps, lap - 1, race.retired, race.entrants, stops=race.stops)
+        before = before_tower if before_tower is not None else timing_tower(
+            race.laps, lap - 1, race.retired, race.entrants, stops=race.stops)
         before = dict(zip(before.loc[~before["Out"], "Driver"], before.loc[~before["Out"], "Pos"]))
     elif "GridPosition" in race.results:  # F1's archive has the grid; OpenF1's results don't
         grid = race.results.set_index("Abbreviation")["GridPosition"]
