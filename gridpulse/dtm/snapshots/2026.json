@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "year": 2026,
-  "fetched_at": "2026-10-17T01:54:07.388338+00:00",
+  "fetched_at": "2026-12-09T06:50:10.771716+00:00",
   "source": "https://www.dtm.com/en/results",
   "standings_url": "https://www.dtm.com/en/standings",
   "provisional": true,
@@ -12274,7 +12274,7 @@
             },
             {
               "driver": "engelhart-christian",
-              "name": "Christian Engelhart_",
+              "name": "Christian Engelhart",
               "number": "19",
               "position": 21.0,
               "team": "TGI Team by GRT",
@@ -12571,7 +12571,7 @@
             },
             {
               "driver": "engelhart-christian",
-              "name": "Christian Engelhart_",
+              "name": "Christian Engelhart",
               "number": "19",
               "position": 16.0,
               "team": "TGI Team by GRT",
@@ -12940,7 +12940,7 @@
             },
             {
               "driver": "engelhart-christian",
-              "name": "Christian Engelhart_",
+              "name": "Christian Engelhart",
               "number": "19",
               "position": 15.0,
               "team": "TGI Team by GRT",
@@ -13309,7 +13309,7 @@
             },
             {
               "driver": "engelhart-christian",
-              "name": "Christian Engelhart_",
+              "name": "Christian Engelhart",
               "number": "19",
               "position": 14.0,
               "team": "TGI Team by GRT",
@@ -21162,7 +21162,7 @@
       },
       {
         "key": "engelhart-christian",
-        "name": "Christian Engelhart_",
+        "name": "Christian Engelhart",
         "position": 22.0,
         "points": 2.0,
         "race_points": 2.0,

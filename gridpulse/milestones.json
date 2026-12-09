@@ -666,6 +666,31 @@
         },
         "first_win": null,
         "complete": true
+      },
+      "HIR": {
+        "scope": "Career · Grand Prix results",
+        "coverage_start": 2026,
+        "first_points": {
+          "year": 2026,
+          "date": "2026-11-01",
+          "event": "Mexico City Grand Prix",
+          "session": "Grand Prix",
+          "position": 10,
+          "points": 1.0,
+          "driver": "Ryo Hirakawa",
+          "team": "Haas F1 Team",
+          "source": "https://api.jolpi.ca/ergast/f1/drivers/ryo_hirakawa/results.json?limit=100",
+          "verified_first": true
+        },
+        "first_win": null,
+        "complete": true
+      },
+      "CAM": {
+        "scope": "Career · Grand Prix results",
+        "coverage_start": 2026,
+        "first_points": null,
+        "first_win": null,
+        "complete": true
       }
     },
     "teams": {

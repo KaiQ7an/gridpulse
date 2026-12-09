@@ -455,5 +455,35 @@
       "https://api.jolpi.ca/ergast/f1/drivers/de_vries.json",
       "https://api.jolpi.ca/ergast/f1/drivers/de_vries/seasons.json?limit=1"
     ]
+  },
+  "HIR": {
+    "name": "Ryo Hirakawa",
+    "birth": "1994-03-07",
+    "nationality": "Japanese",
+    "source": "https://api.jolpi.ca/ergast/f1/drivers/ryo_hirakawa.json",
+    "portrait": null,
+    "place": "Kure, Hiroshima, Japan",
+    "debut": "2026",
+    "debut_source": "https://api.jolpi.ca/ergast/f1/drivers/ryo_hirakawa/seasons.json?limit=1",
+    "intro": "Ryo Hirakawa is a Japanese racing driver who made his Formula 1 Grand Prix debut with Haas at the 2026 Mexico City Grand Prix.",
+    "sources": [
+      "https://api.jolpi.ca/ergast/f1/drivers/ryo_hirakawa.json",
+      "https://api.jolpi.ca/ergast/f1/drivers/ryo_hirakawa/seasons.json?limit=1"
+    ]
+  },
+  "CAM": {
+    "name": "Rafael Câmara",
+    "birth": "2005-05-05",
+    "nationality": "Brazilian",
+    "source": "https://api.jolpi.ca/ergast/f1/drivers/rafael_camara.json",
+    "portrait": null,
+    "place": "Recife, Pernambuco, Brazil",
+    "debut": "2026",
+    "debut_source": "https://api.jolpi.ca/ergast/f1/drivers/rafael_camara/seasons.json?limit=1",
+    "intro": "Rafael Câmara is a Brazilian racing driver who made his Formula 1 Grand Prix debut with Haas in 2026.",
+    "sources": [
+      "https://api.jolpi.ca/ergast/f1/drivers/rafael_camara.json",
+      "https://api.jolpi.ca/ergast/f1/drivers/rafael_camara/seasons.json?limit=1"
+    ]
   }
 }
