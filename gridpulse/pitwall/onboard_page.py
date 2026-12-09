@@ -67,14 +67,15 @@ def pick_laps(weekend, a: str, b: str, scope: tuple, requested: dict) -> tuple[i
         ss.ob_lap_scope = (*scope, a, b)
         ss.ob_ref_lap = ss.ob_other_lap = None
     chosen = []
-    for driver, key, param, label in ((a, "ob_ref_lap", "lap_a", "Reference lap"),
-                                      (b, "ob_other_lap", "lap_b", "Comparison lap")):
+    columns = st.columns(2)
+    for column, (driver, key, param, label) in zip(columns, (
+            (a, "ob_ref_lap", "lap_a", "Reference lap"), (b, "ob_other_lap", "lap_b", "Comparison lap"))):
         options = weekend.lap_options(driver).set_index("Lap")
         numbers = [None, *options.index.astype(int).tolist()]
         if integer(requested.get(param)) in options.index:
             ss[key] = integer(requested[param])
         elif requested.get(param):
-            st.sidebar.warning(f"{driver} L{requested[param]} isn't a valid available lap. Choose another below.")
+            column.warning(f"{driver} L{requested[param]} isn't a valid available lap. Choose another below.")
         if ss.get(key) not in numbers:
             ss[key] = None
 
@@ -86,8 +87,65 @@ def pick_laps(weekend, a: str, b: str, scope: tuple, requested: dict) -> tuple[i
             age = f" · {row['TyreLife']:.0f} laps old" if pd.notna(row["TyreLife"]) else ""
             return f"L{number} · {format_lap_time(row['LapTime'])} · {tyre}{age}"
 
-        chosen.append(st.sidebar.selectbox(label, numbers, key=key, format_func=name))
+        chosen.append(column.selectbox(label, numbers, key=key, format_func=name))
     return tuple(chosen)
+
+
+def _choose_laps() -> None:
+    st.session_state.ob_mode = "Choose laps"
+
+
+def telemetry_export(data: OnboardData) -> str:
+    """Observed samples on each lap's own clock; never export interpolated controls as raw data."""
+    frames = []
+    channels = ["Distance", "Speed", "Throttle", "Brake", "nGear", "DRS", "X", "Y"]
+    for role, lap in (("Reference", data.ref), ("Comparison", data.other)):
+        frame = lap.telemetry.reindex(columns=channels).copy()
+        time = lap.telemetry["Time"]
+        frame.insert(0, "ElapsedSeconds", time.dt.total_seconds() if pd.api.types.is_timedelta64_dtype(time)
+                     else pd.to_numeric(time, errors="coerce"))
+        frame.insert(0, "Lap", lap.lap_number)
+        frame.insert(0, "Driver", lap.driver)
+        frame.insert(0, "Role", role)
+        frame.insert(0, "Source", data.source)
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True).to_csv(index=False)
+
+
+def comparison_overview(data: OnboardData, names: tuple[str, str]) -> None:
+    stats = []
+    for lap, name, color in zip((data.ref, data.other), names, data.colors):
+        compound = lap.compound.title() if pd.notna(lap.compound) else "Unknown tyre"
+        age = f"{lap.tyre_life:.0f} laps old" if pd.notna(lap.tyre_life) else "tyre age unavailable"
+        speed = pd.to_numeric(lap.telemetry.get("Speed", pd.Series(dtype=float)), errors="coerce").max()
+        top_speed = f"{speed:.0f} km/h sampled peak" if pd.notna(speed) else "speed unavailable"
+        stats.append(ui.stat(name, format_lap_time(lap.lap_time),
+                             small=f"{compound} · {age} · {top_speed}",
+                             value_html=ui.driver_dot(color) + html.escape(format_lap_time(lap.lap_time))))
+    gap = (data.other.lap_time - data.ref.lap_time).total_seconds()
+    if pd.isna(gap):
+        stats.append(ui.stat("Lap time difference", "Unavailable"))
+    elif abs(gap) < 0.0005:
+        stats.append(ui.stat("Lap time difference", "Level", small="To the nearest millisecond"))
+    else:
+        stats.append(ui.stat("Lap time difference", f"{abs(gap):.3f} s",
+                             small=f"{names[0] if gap > 0 else names[1]} faster"))
+    with st.container(key="ob-overview"):
+        ui.strip(stats)
+
+
+def comparison_actions(data: OnboardData, year: int, round_number: int, kind: str) -> None:
+    with st.container(horizontal=True, vertical_alignment="center"):
+        st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps,
+                  icon=":material/swap_horiz:")
+        st.download_button("Download raw telemetry", telemetry_export(data), mime="text/csv",
+                           file_name=f"gridpulse-{year}-r{round_number}-{kind}-"
+                                     f"{data.ref.driver}-L{data.ref.lap_number}-"
+                                     f"{data.other.driver}-L{data.other.lap_number}.csv",
+                           icon=":material/download:", on_click="ignore", key="ob_export")
+    st.caption("CSV: original samples on each lap's elapsed clock; blanks mean unavailable. "
+               "Speed in km/h, distance in m, elapsed time in s; brake is on/off. "
+               "Gear curves are rounded for display; sampled values are unchanged.")
 
 
 def render() -> None:
@@ -184,9 +242,13 @@ def render() -> None:
             data = cached_compare(weekend, (year, round_number, kind), a, b, lap_a, lap_b, validity_version=3)
     except (ValueError, TimingUnavailable) as exc:
         st.warning(str(exc))
+        st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps)
+        st.button("Try again", key="ob_retry")
         st.stop()
     except Exception as exc:
         st.warning(f"Couldn't load telemetry for the selected laps: {exc}. Choose another lap or session.")
+        st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps)
+        st.button("Try again", key="ob_retry")
         st.stop()
 
     if a == b and data.ref.lap_number == data.other.lap_number:
@@ -197,10 +259,20 @@ def render() -> None:
                      for _, row in drivers.iterrows()}
     a, b = (explain.expand_codes(label, display_names) for label in data.labels)
 
+    ref_color, other_color = data.colors
+    ui.header(
+        f"{year} · Round {round_number} · {data.session_name}",
+        f"{a} vs {b}",
+        f"{data.name} · {'selected laps' if mode == 'Choose laps' else 'fastest laps'} · data: {data.source}",
+        title_html=f'<span style="color:{ref_color}">{html.escape(a)}</span> <span style="opacity:.45">vs</span> '
+        f'<span style="color:{other_color}">{html.escape(b)}</span>',
+    )
+    comparison_overview(data, (a, b))
+    comparison_actions(data, year, round_number, kind)
+
     issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
               for issue in comparison_issues(lap.telemetry)]
     if issues:
-        ui.header(data.name, f"{a} vs {b}", "Available telemetry · elapsed-time comparison")
         st.warning("Telemetry has gaps or uncertain positions. Showing available controls by elapsed lap time; "
                    "GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
         with st.expander("Data quality details"):
@@ -215,15 +287,6 @@ def render() -> None:
     sectors = minisectors(aligned)
     corners = corner_speeds(data.ref.telemetry, data.other.telemetry, data.corners)
     gap = (data.other.lap_time - data.ref.lap_time).total_seconds()
-    ref_color, other_color = data.colors
-
-    ui.header(
-        f"{year} · Round {round_number} · {data.session_name}",
-        f"{a} vs {b}",
-        f"{data.name} · {'selected laps' if mode == 'Choose laps' else 'fastest laps'} · data: {data.source}",
-        title_html=f'<span style="color:{ref_color}">{html.escape(a)}</span> <span style="opacity:.45">vs</span> '
-        f'<span style="color:{other_color}">{html.escape(b)}</span>',
-    )
     won = int((sectors["Faster"] == "ref").sum())
     sector_stats = [
         ui.stat(f"Sector {n + 1}",
@@ -233,12 +296,8 @@ def render() -> None:
         if pd.notna(data.ref.sectors[n]) and pd.notna(data.other.sectors[n])
     ]
     ui.strip([
-        ui.stat(a, format_lap_time(data.ref.lap_time), small=f"{data.ref.compound.title()} · {data.ref.tyre_life:.0f} laps"),
-        ui.stat(b, format_lap_time(data.other.lap_time), small=f"{gap:+.3f} s"),
         *sector_stats,
         ui.stat("Mini-sectors", f"{a} {won} · {b} {len(sectors) - won}"),
-        ui.stat("Top speed", f"{data.ref.telemetry['Speed'].max():.0f} · {data.other.telemetry['Speed'].max():.0f}",
-                small="km/h"),
     ])
 
     sector_gaps = [

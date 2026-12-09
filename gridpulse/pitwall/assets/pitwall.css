@@ -24,6 +24,12 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .pl-stat .v { font-size: 1.2rem; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px;
   white-space: nowrap; }
 .pl-stat .v small { font-size: 0.82rem; font-weight: 500; color:var(--gp-muted); margin-left: 4px; }
+/* Keep both laps' tyre and sampled-speed context readable on narrow screens. */
+.st-key-ob-overview .pl-strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+.st-key-ob-overview .pl-stat { min-width: 0; }
+.st-key-ob-overview .pl-stat .k { overflow-wrap: anywhere; }
+.st-key-ob-overview .pl-stat .v { white-space: normal; }
+.st-key-ob-overview .pl-stat .v small { display: block; margin: 5px 0 0; line-height: 1.5; }
 /* Fastest sectors: three small stats (a size down from the main ones), P2 and P3 on hover.
    light-dark() follows Streamlit's theme (it sets color-scheme on the app), not the OS. */
 .pl-stat.sec { position: relative; min-width: 0; padding: 11px 14px 12px; cursor: default; }
