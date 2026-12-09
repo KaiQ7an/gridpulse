@@ -301,12 +301,13 @@ def live_banner(race, lap: int, *, clock=None, simulated: bool = True) -> None:
             latest = f"{rc_lap}{text if len(text) <= 84 else text[:81] + '…'}"
     badge = "SIMULATED LIVE" if simulated else "LIVE"
     detail = "Causal stream · no future laps" if simulated else "OpenF1 · 10 s shared feed"
-    clock_text = f"{clock:%H:%M UTC}" if clock is not None else f"Lap {lap}/{race.total_laps}"
+    distance = str(race.total_laps) if race.distance_known else "?"
+    clock_text = f"{clock:%H:%M UTC}" if clock is not None else f"Lap {lap}/{distance}"
     st.html(
         '<div class="pl-live-bar" role="status" aria-live="polite">'
         '<span class="pl-live-badge"><span class="pl-live-dot" aria-hidden="true"></span>'
         f'{badge}</span>'
-        f'<span class="pl-live-rc">{html.escape(latest or "Race control · green track conditions")}</span>'
+        f'<span class="pl-live-rc">{html.escape(latest or "Race control · no status received")}</span>'
         f'<span class="pl-live-meta">{html.escape(clock_text)} · {html.escape(detail)}</span>'
         '</div>'
     )

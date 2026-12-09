@@ -77,9 +77,11 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 
 ## 7. `pitwall` live mode
 
-- [x] Incremental live-stream foundation: uncached OpenF1 bearer-token polling (`OPENF1_API_KEY`),
+- [x] Live polling foundation: uncached OpenF1 bearer-token polling (`OPENF1_API_KEY`),
       shared 10-second server TTL cache, unfinished-race `build_live_race` pipeline, and
       `Live sim` causal replay mode with MultiViewer-style race-control ticker
+- [x] Raw-live contract: completed laps only, normalized radio lap assignments, no inferred
+      chequered flag, unknown-distance strategy guards and unknown Race Control handling
 - [ ] Real-time live event integration during an active 2027 Grand Prix weekend (requires an
       F1 TV subscription login for FastF1's `SignalRClient` or a paid OpenF1 real-time API plan)
 - [x] Broadcast delay control with a shared timestamped buffer and one display cursor for timing,
@@ -145,3 +147,10 @@ The current OpenF1/FastF1 adapter exposes speed, throttle and brake, not the pow
 energy flows. A lifted pedal does not prove charging, and speed loss does not prove an empty battery.
 The FIA's 20 April 2026 announcement describes in-season energy-management refinements, so the
 first release avoids treating an early published limit as valid for every 2026 session.
+
+## 12. Reliability review
+
+See [the 2026-12-09 review](docs/review-2026-12-09.md) for reproduced failures, fixes and remaining gaps.
+Local hot reload now detects uncommitted Python edits and migrates old race-cache instances.
+The next reliability priorities are independent collection, telemetry alignment quality and model
+identifiability; adding more dashboard panels does not resolve those gaps.

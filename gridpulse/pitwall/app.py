@@ -59,7 +59,18 @@ def cached_races(year: int) -> pd.DataFrame:
 
 
 def cached_race(year: int, round_number: int, kind: str = "R") -> RaceData:
-    return _cached_race(year, round_number, kind, snapshots.revision(year))
+    return compatible_race(_cached_race(year, round_number, kind, snapshots.revision(year)))
+
+
+def compatible_race(race: RaceData) -> RaceData:
+    """Migrate old in-memory cache objects during an app upgrade.
+
+    Missing distance metadata is safe for completed replays, but cannot establish
+    a live race's scheduled distance. Check instance state, not new class defaults.
+    """
+    if "distance_known" not in vars(race):
+        race.distance_known = not getattr(race, "is_live", False)
+    return race
 
 
 @st.cache_resource(show_spinner=False, max_entries=6)
@@ -254,7 +265,7 @@ def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: i
     fastest = timed.loc[timed["LapTime"].idxmin()] if not timed.empty else None
 
     stats = [
-        ui.stat("Lap", f"{lap}", small=f"/ {race.total_laps}"),
+        ui.stat("Lap", f"{lap}", small=f"/ {race.total_laps}" if race.distance_known else "/ ?"),
         ui.stat("Leader", "", value_html=ui.driver_dot(race.team_colors.get(leader, "#999")) + html.escape(names.get(leader, leader))),
         ui.stat("Track", "", value_html=ui.status_pill(status)),
         ui.stat(
@@ -360,10 +371,10 @@ def race_view(race: RaceData) -> None:
             st.info("The active session changed. Refresh the page to open its live feed.")
             return
         try:
-            fresh = live.poll_openf1_live(
+            fresh = compatible_race(live.poll_openf1_live(
                 active["year"], active["round"], active["kind"],
                 active["race_utc_iso"], active["scheduled_laps"], token,
-            )
+            ))
         except Exception:
             st.warning("Could not refresh the live feed. Waiting for the next poll.")
             return
@@ -393,9 +404,11 @@ def race_view(race: RaceData) -> None:
     tower = _tower_for(race, lap)
     before_tower = _tower_for(race, lap - 1) if lap > 1 else None
     display_names = explain.names(race)
-    context = explain.prepare(race, tower, lap) if ss.view == 'Strategy' else None
+    context = explain.prepare(race, tower, lap) if ss.view == 'Strategy' and race.distance_known else None
     if race.is_live:
         ui.live_banner(race, lap, clock=lap_clock(race, lap), simulated=not live_feed)
+        if not race.distance_known:
+            st.caption("Race distance unconfirmed · showing completed laps only; finish-dependent projections are disabled.")
     # Answer the visitor's question before the detailed status and two-column workbench.
     styles.inject('learn.css')
     summary = explain.situation(race, tower, lap)
@@ -588,6 +601,7 @@ def race_page() -> None:
             st.error(f"Couldn't load this race: {exc}")
             st.stop()
 
+    race = compatible_race(race)
     if feed_mode == "Live":
         year, round_number = race.year, race.round_number
         kind = "S" if race.session_name == "Sprint" else "R"
@@ -613,7 +627,9 @@ def race_page() -> None:
     ui.header(
         f"{race.year} · Round {race.round_number} · {race.location}" + (" · Sprint" if sprint else ""),
         event_names.title(year, race.event_name, race.location) + (" Sprint" if sprint else ""),
-        f"{day:%-d %B %Y} · {race.total_laps} laps · data: {race.source} · press Play to replay it lap by lap",
+        f"{day:%-d %B %Y} · " + (f"{race.total_laps} laps" if race.distance_known else "race distance unconfirmed")
+        + f" · data: {race.source} · " + ("updating from the delayed live feed" if feed_mode == "Live"
+                                         else "press Play to replay it lap by lap"),
     )
     if event_names.in_malaysia(year, race.event_name, race.location):
         st.caption(f"Hosted at Sepang International Circuit, Malaysia · [Official announcement]({event_names.MALAYSIA_SOURCE})")

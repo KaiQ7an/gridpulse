@@ -39,7 +39,7 @@ def prepare(race: RaceData, tower: pd.DataFrame, lap: int) -> StrategyContext:
 
 def plan(race: RaceData, tower: pd.DataFrame, lap: int, driver: str, context: StrategyContext):
     rows = tower[tower.Driver == driver]
-    if rows.empty or context.model is None or not context.loss or race.total_laps - lap < 2:
+    if not race.distance_known or rows.empty or context.model is None or not context.loss or race.total_laps - lap < 2:
         return None, None
     row = rows.iloc[0]
     if row.Out or row.LapsDown or row.Compound not in DRY or pd.isna(row.TyreAge):
@@ -64,10 +64,11 @@ def comparison(window: pd.DataFrame, compound: str, wait: int) -> dict | None:
 
 
 def situation(race: RaceData, tower: pd.DataFrame, lap: int) -> str:
+    progress = f'Lap {lap} of {race.total_laps}' if race.distance_known else f'Lap {lap} (race distance unknown)'
     if tower.empty:
-        return f'Lap {lap} of {race.total_laps}. Timing is unavailable.'
+        return f'{progress}. Timing is unavailable.'
     lead = tower.iloc[0]
-    text = f'Lap {lap} of {race.total_laps}: {name(race, lead.Driver)} leads'
+    text = f'{progress}: {name(race, lead.Driver)} leads'
     if len(tower) > 1:
         second = tower.iloc[1]
         if not second.Out and second.LapsDown == 0 and pd.notna(second.GapSeconds):

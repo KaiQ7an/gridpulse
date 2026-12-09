@@ -68,7 +68,7 @@ def drive_throughs(laps: pd.DataFrame) -> set[tuple[str, int]]:
 
 
 def race_events(laps: pd.DataFrame, retired: set[str], total_laps: int, entrants: pd.DataFrame | None = None,
-                stops: pd.DataFrame | None = None) -> pd.DataFrame:
+                stops: pd.DataFrame | None = None, *, finished: bool = True) -> pd.DataFrame:
     rows = []
     status = lap_status(laps)
     # A trip down the pit lane is a stop if it's in the stop list (or, without one, if the tyres changed).
@@ -127,7 +127,7 @@ def race_events(laps: pd.DataFrame, retired: set[str], total_laps: int, entrants
                     rows.append((lap, "PASS", d, f"{d} passes {', '.join(passed)} for P{r.Pos}"))
         prev = pos
 
-    if total_laps in laps["LapNumber"].values:
+    if finished and total_laps in laps["LapNumber"].values:
         final = timing_tower(laps, total_laps, retired)
         winner = final.loc[0, "Driver"]
         if len(final) > 1 and pd.notna(final.loc[1, "GapSeconds"]):

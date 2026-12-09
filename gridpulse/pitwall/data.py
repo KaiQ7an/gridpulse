@@ -74,6 +74,7 @@ class RaceData:
     is_live: bool = False
     live_lap: int | None = None
     live_observed_at: pd.Timestamp | None = None
+    distance_known: bool = True
 
     def clean_through(self, lap: int) -> pd.DataFrame:
         """Clean only the known laps: later fastest laps must not change today's outlier cut."""
@@ -259,6 +260,7 @@ def _assemble_race(
     finish_order: list[str],
     is_live: bool = False,
     live_lap: int | None = None,
+    distance_known: bool = True,
 ) -> RaceData:
     clean = add_fuel_corrected_time(clean_race_laps(laps), total_laps)
     stops = pit_stops(laps, parts.get("stationary"))
@@ -286,7 +288,7 @@ def _assemble_race(
         pit_loss=pit_loss(stops),
         pit_loss_ref=parts["pit_loss_ref"] if "pit_loss_ref" in parts else _pit_loss_ref(year, parts),
         radio=parts["radio"],
-        events=race_events(laps, retired, total_laps, entrants, stops),
+        events=race_events(laps, retired, total_laps, entrants, stops, finished=not is_live),
         lap_status=lap_status(laps),
         team_colors=_team_colors(results),
         first_names=dict(zip(results["Abbreviation"], results["FirstName"])) if "FirstName" in results else {},
@@ -301,6 +303,7 @@ def _assemble_race(
         start_utc=pd.Timestamp(parts["race_utc"]) if parts.get("race_utc") is not None else None,
         is_live=is_live,
         live_lap=live_lap,
+        distance_known=distance_known,
     )
 
 
@@ -347,11 +350,17 @@ def build_live_race(
     completed_lap: int | None = None,
 ) -> RaceData:
     """Build an in-progress race without final classifications, official gaps or future laps."""
-    raw_laps = parts["laps"]
-    max_lap = int(raw_laps["LapNumber"].max()) if not raw_laps.empty else 1
-    current_lap = min(max_lap, int(completed_lap)) if completed_lap is not None else max_lap
+    raw_laps = parts["laps"].dropna(subset=["Time", "LapNumber"])
+    max_lap = int(raw_laps["LapNumber"].max()) if not raw_laps.empty else 0
+    current_lap = min(max_lap, max(0, int(completed_lap))) if completed_lap is not None else max_lap
     laps = raw_laps[raw_laps["LapNumber"] <= current_lap].copy()
-    total_laps = max(int(scheduled_laps or parts.get("total_laps") or current_lap), current_lap)
+    distance_known = scheduled_laps is not None and scheduled_laps > 0
+    # OpenF1's total_laps is observed race progress, not a scheduled distance.
+    total_laps = max(int(scheduled_laps) if distance_known else current_lap, current_lap, 1)
+    radio = parts["radio"].copy()
+    if "Lap" not in radio:
+        radio["Lap"] = assign_laps(radio, laps) if not radio.empty else pd.Series(dtype="Int64", index=radio.index)
+    parts = {**parts, "radio": radio}
     results = parts["results"].copy()
     if "Position" in results:
         results = results.sort_values("Position", na_position="last")
@@ -368,6 +377,7 @@ def build_live_race(
         finish_order=[],
         is_live=True,
         live_lap=current_lap,
+        distance_known=distance_known,
     )
 
 

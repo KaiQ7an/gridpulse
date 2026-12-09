@@ -409,7 +409,7 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
 
     total_laps = int(result["number_of_laps"].max()) if not result.empty else int(out["LapNumber"].max())
     status = track_status_by_lap(rc, total_laps) if not rc.empty else {}
-    out["TrackStatus"] = out["LapNumber"].astype(int).map(status).astype(object).fillna("1")
+    out["TrackStatus"] = out["LapNumber"].astype(int).map(status).astype(object).fillna("Unknown" if live else "1")
     out["IsAccurate"] = out["LapTime"].notna() & out["PitInTime"].isna() & out["PitOutTime"].isna() & (out["LapNumber"] > 1)
     out["Deleted"] = False
 

@@ -238,6 +238,8 @@ def leader_times(laps: pd.DataFrame) -> pd.Series:
 def gap_to_leader(laps: pd.DataFrame) -> pd.DataFrame:
     """Seconds behind the leader at the end of every lap (a "race trace")."""
     timed = laps.dropna(subset=["Time"])
+    if timed.empty:
+        return timed[["Driver", "LapNumber"]].assign(Gap=pd.Series(dtype=float)).reset_index(drop=True)
     lead = timed["LapNumber"].map(leader_times(timed))
     out = timed[["Driver", "LapNumber"]].copy()
     out["Gap"] = (timed["Time"] - lead).dt.total_seconds()

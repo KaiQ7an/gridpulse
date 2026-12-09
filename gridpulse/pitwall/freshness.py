@@ -11,12 +11,14 @@ load the new code.
 Standard library and Streamlit only: anything else from gridpulse could itself be stale.
 """
 
+import hashlib
 import os
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LOADED = "GRIDPULSE_LOADED_COMMIT"  # the commit this process loaded its modules at (process-wide)
+SOURCE = "GRIDPULSE_LOADED_SOURCE"
 PACKAGE = "gridpulse"
 
 
@@ -50,6 +52,18 @@ def _ours(name: str) -> bool:
     return name == PACKAGE or name.startswith(PACKAGE + ".")
 
 
+def source_revision(root: Path) -> str:
+    """Include uncommitted Python edits so local previews do not mix schema versions."""
+    digest = hashlib.sha256()
+    for path in sorted((root / PACKAGE).rglob("*.py")):
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            continue  # another editor may have atomically replaced the file
+        digest.update(f"{path.relative_to(root)}:{stat.st_mtime_ns}:{stat.st_size}\n".encode())
+    return digest.hexdigest()
+
+
 def forget_stale_modules(root: Path = ROOT, *, hosted: bool | None = None, modules: dict | None = None,
                          clear=None) -> bool:
     """Forget the gridpulse modules and Streamlit's caches if they were loaded at another commit; True
@@ -64,8 +78,11 @@ def forget_stale_modules(root: Path = ROOT, *, hosted: bool | None = None, modul
     if now is None:
         return False
     loaded = os.environ.get(LOADED)
+    previous_source = os.environ.get(SOURCE)
+    current_source = source_revision(root)
     os.environ[LOADED] = now
-    if loaded == now:
+    os.environ[SOURCE] = current_source
+    if loaded == now and previous_source == current_source:
         return False
     if loaded is None:
         if hosted is None:

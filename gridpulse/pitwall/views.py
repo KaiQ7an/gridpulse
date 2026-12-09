@@ -49,7 +49,7 @@ def closing_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str]
             shown[column] = shown[column].map(lambda driver: names.get(driver, driver))
         shown["LapsToOneSecond"] = [
             "Within 1 s at line" if pd.notna(n) and n == 0 else
-            f"~{int(n)} laps" if pd.notna(n) and n <= race.total_laps - lap else
+            f"~{int(n)} laps" if pd.notna(n) and (not race.distance_known or n <= race.total_laps - lap) else
             "Not before finish" if pd.notna(n) else "Not closing"
             for n in shown["LapsToOneSecond"]
         ]
@@ -451,6 +451,10 @@ def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[s
 
 
 def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str], *, context=None) -> None:
+    if not race.distance_known:
+        st.info("Race distance is not confirmed. Pit-window and time-to-finish strategies are unavailable; "
+                "timing, observed pace and tyres remain available.")
+        return
     stops = race.stops_through(lap)
     battles = race.battles[race.battles["RivalStopLap"] + 1 <= lap]
     last = stops.iloc[-1] if not stops.empty else None

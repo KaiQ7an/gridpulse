@@ -2,9 +2,14 @@
 
 import pytest
 
-from gridpulse.pitwall.freshness import LOADED, commit, forget_stale_modules
+from gridpulse.pitwall.freshness import LOADED, SOURCE, commit, forget_stale_modules
 
 OLD, NEW = "a" * 40, "b" * 40
+
+
+@pytest.fixture(autouse=True)
+def isolated_source_revision(monkeypatch):
+    monkeypatch.delenv(SOURCE, raising=False)
 
 
 def checkout(root, sha, *, packed=False):
@@ -79,3 +84,14 @@ def test_a_fresh_server_keeps_what_this_check_just_imported(tmp_path, monkeypatc
 def test_outside_a_checkout_nothing_happens(tmp_path, loaded):
     assert not forget(tmp_path, loaded, hosted=True)
     assert len(loaded) == 7
+
+
+def test_uncommitted_schema_edit_forgets_modules_without_a_new_commit(tmp_path, loaded):
+    root = checkout(tmp_path, OLD)
+    source = root / "gridpulse" / "data.py"
+    source.parent.mkdir()
+    source.write_text("version = 1\n")
+    assert not forget(root, loaded)
+    source.write_text("version = 200\n")
+    assert forget(root, loaded)
+    assert sorted(loaded) == ["gridpulseish", "pandas"]
