@@ -93,8 +93,14 @@ def align(ref: pd.DataFrame, other: pd.DataFrame, step: float = 5.0) -> pd.DataF
     out["Delta"] = out["OtherTime"] - out["RefTime"]
     for col in ("Speed", "Throttle", "Brake", "nGear"):
         if col in ref and col in other:
-            out[f"Ref{col}"] = np.interp(grid, ref_d, ref[col].astype(float))
-            out[f"Other{col}"] = np.interp(grid, other_d, other[col].astype(float))
+            if col == "nGear":
+                # Gear is a sampled state. Do not invent intermediate gears during alignment.
+                for prefix, distances, lap in (("Ref", ref_d, ref), ("Other", other_d, other)):
+                    indexes = np.clip(np.searchsorted(distances, grid, side="right") - 1, 0, len(lap) - 1)
+                    out[f"{prefix}{col}"] = lap[col].to_numpy(dtype=float)[indexes]
+            else:
+                out[f"Ref{col}"] = np.interp(grid, ref_d, ref[col].astype(float))
+                out[f"Other{col}"] = np.interp(grid, other_d, other[col].astype(float))
     return out
 
 
