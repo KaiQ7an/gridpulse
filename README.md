@@ -214,7 +214,7 @@ Both series use the same sidebar design, full-name driver selectors and season-s
 - Any two drivers in any session, defaulting to the fastest driver and their teammate.
 - In the dashboard, switch to **Choose laps** for any two valid timed laps, including two laps from
   the same driver. The lap pickers show time, compound and tyre age; deleted laps are excluded.
-  Blue/orange comparison colours and solid/dashed lines distinguish teammates or two laps from the same driver.
+  Blue/orange comparison colours distinguish teammates or two laps from the same driver, with continuous traces for both.
   Links preserve both choices: `/onboard?year=2025&round=4&session=R&drivers=HAM,HAM&mode=laps&lap_a=10&lap_b=20`.
 - A plain-English summary of where the lap was won: sectors, and the corners with the biggest gains.
 - Speed, throttle, brake and gear against distance, with a gap trace shaded in the colour of
@@ -403,7 +403,7 @@ The report is a self-contained HTML file in `outputs/onboard/`, plus the corner 
 Driver titles, telemetry, delta shading and mini-sector maps use the same comparison palette.
 Different teams retain the session's team colours. Teammates, two laps from the same driver,
 or matching source colours use blue for the reference lap and orange for the comparison lap,
-with solid/dashed lines and hatching on the second driver's corner gains as extra cues.
+with continuous lines for both and hatching on the second driver's corner gains as an extra cue.
 
 ## Pit stops
 

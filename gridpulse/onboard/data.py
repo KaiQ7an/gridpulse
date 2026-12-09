@@ -69,7 +69,7 @@ class OnboardData:
 
     @property
     def dashes(self) -> tuple[str, str]:
-        return "solid", "dash" if self.comparison_colors else "solid"
+        return "solid", "solid"
 
     @property
     def labels(self) -> tuple[str, str]:

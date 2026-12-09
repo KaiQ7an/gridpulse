@@ -246,8 +246,8 @@ def render() -> None:
                                         label_visibility="collapsed")
         ui.note("Top panel: the gap along the lap, shaded in the colour of whoever is ahead. "
                 "Dotted lines mark corners, solid lines the sector boundaries.")
-        if data.dashes[1] == "dash":
-            ui.note(f"Comparison colours: {a} is blue and solid; {b} is orange and dashed. "
+        if data.comparison_colors:
+            ui.note(f"Comparison colours: {a} is blue; {b} is orange. "
                     f"The gap is above zero for {a}, below for {b}.")
         st.plotly_chart(charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom)), display_names), width="stretch", key="ob_tel")
 
@@ -263,7 +263,7 @@ def render() -> None:
         ui.label("Corner by corner")
         ui.note("Time gained through each corner; hover for minimum speeds.")
         st.plotly_chart(corner_gains(corners, a, b, ref_color=ref_color, other_color=other_color,
-                                    distinguish=data.dashes[1] == "dash"), width="stretch", key="ob_corners")
+                                    distinguish=data.comparison_colors), width="stretch", key="ob_corners")
     with st.expander("Corner-by-corner breakdown · speed, braking & throttle"):
         table = corners.rename(
             columns={
