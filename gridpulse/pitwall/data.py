@@ -73,6 +73,7 @@ class RaceData:
     start_utc: pd.Timestamp | None  # scheduled race start, for turning laps into clock time
     is_live: bool = False
     live_lap: int | None = None
+    live_observed_at: pd.Timestamp | None = None
 
     def clean_through(self, lap: int) -> pd.DataFrame:
         """Clean only the known laps: later fastest laps must not change today's outlier cut."""

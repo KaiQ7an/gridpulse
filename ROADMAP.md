@@ -82,7 +82,7 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
       `Live sim` causal replay mode with MultiViewer-style race-control ticker
 - [ ] Real-time live event integration during an active 2027 Grand Prix weekend (requires an
       F1 TV subscription login for FastF1's `SignalRClient` or a paid OpenF1 real-time API plan)
-- [ ] Broadcast delay control with a shared timestamped buffer and one display cursor for timing,
+- [x] Broadcast delay control with a shared timestamped buffer and one display cursor for timing,
       race control, radio, tyres and derived models; show a warm-up state when history is insufficient
 - [ ] Separate ingestion from Streamlit sessions: one collector writes versioned shared snapshots;
       measure upstream calls, serialization time, memory and concurrent-reader behaviour
@@ -120,9 +120,10 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
    pit entry/exit, passes between the pair, missing timing and inaccurate laps suppress the result.
    A positive rate means gaining. The one-second horizon assumes constant pace and is neither
    DRS eligibility nor an overtake prediction; estimates beyond the remaining distance are labelled.
-2. **Broadcast sync:** add a 0–60 s display delay to real Live mode after timestamped buffering.
-   Use the same delayed snapshot everywhere; never show the newest snapshot while warming up.
-   Verify slider changes, reconnects, session changes and delayed SC/radio before live use.
+2. **Broadcast sync (implemented, active-weekend validation pending):** 0–60 s display delay
+   with bounded, process-shared snapshots stamped at receipt. Every race panel uses one delayed
+   snapshot; buffering/failed polls/session changes never fall back to fresh timing. Tests cover
+   delay changes, message/radio consistency, concurrent readers and producer/reader isolation.
 3. **Shared ingestion:** extract the poller into a worker with immutable snapshot reads and
    bounded retention. Keep the existing shared TTL cache until a measured replacement is ready.
 4. **Model depth:** separate track evolution from tyre age using same-lap observations across
@@ -131,3 +132,16 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 
 Onboard already supports chosen laps and same-driver comparisons. Improve those paths rather
 than duplicating the picker. Live polling exists locally, but active-weekend validation remains open.
+
+## 11. 2026 energy context
+
+- [x] Onboard driving-phase time comparison and data coverage from observed controls
+- [x] Peak-to-end full-throttle speed-loss windows, explicitly not a diagnosis of ERS clipping
+- [x] Source-linked season context; no fabricated SoC, MGU-K power or recovered MJ
+- [ ] Add measured battery/ERS fields only when a documented, accessible source supplies them
+- [ ] Version regulatory parameters by event/session before adding a numerical energy scenario model
+
+The current OpenF1/FastF1 adapter exposes speed, throttle and brake, not the powertrain's internal
+energy flows. A lifted pedal does not prove charging, and speed loss does not prove an empty battery.
+The FIA's 20 April 2026 announcement describes in-season energy-management refinements, so the
+first release avoids treating an early published limit as valid for every 2026 session.

@@ -350,6 +350,14 @@ pit-stop overlays are hidden in that mode. Lap, leader, track status and fastest
 two-row status strip with sector bests and weather. The timing-tower driver names open their season.
 With two focus drivers selected, **Compare these drivers** opens Onboard at the same event and session.
 
+When an active session is detected and `OPENF1_API_KEY` is configured, **Live** offers a
+**Broadcast display delay (s)** slider from 0 to 60. Timing, messages, radio and strategy all
+read the same delayed snapshot. The buffer keeps approximately two minutes of polled history
+per session within a hard count limit. Until enough history exists, race panels are hidden.
+The delay is added after server receipt; upstream latency and the 10-second poll cadence also
+apply, so align it manually with your broadcast. This is process-local buffering, not yet an
+independent ingestion worker. Active-weekend validation remains outstanding.
+
 | Option | Default | Meaning |
 |---|---|---|
 | `--port` | `8501` | Port for the local web server |
@@ -366,7 +374,19 @@ The server only listens on this computer (`localhost`).
   </picture>
 </p>
 
-In the pit wall, open **Onboard** in the sidebar. From the command line:
+In the pit wall, open **Onboard** in the sidebar.
+
+For 2026 sessions, **2026 energy context · observed driving phases** compares full-throttle,
+braking, lifted/no-brake and partial/transition time for the selected laps. Coverage shows how
+much of each official lap has usable adjacent control samples; gaps over one second and invalid
+samples are excluded. Peak-to-end full-throttle speed-loss windows are observations, not ERS
+diagnoses. The loaded public channels contain no battery state of charge, MGU-K power or
+harvested energy, so the panel never invents battery percentages or recovered MJ.
+See [OpenF1's field list](https://openf1.org/docs/#car-data) and the dated
+[FIA energy-management announcement](https://www.fia.com/news/refinements-2026-fia-formula-1-regulations-agreed-all-stakeholders).
+No single numerical power/recharge limit is assumed across the entire 2026 season.
+
+The command below generates the existing telemetry report; the energy panel is in the web Onboard page.
 
 ```bash
 .venv/bin/python -m gridpulse onboard --year 2025 --event Hungary --session Q --drivers LEC HAM --open

@@ -74,14 +74,16 @@ class LapWeekend:
         return OnboardData("Test GP", "Race", lap(a, lap_a), lap(b, lap_b), corners, 0)
 
 
-def test_same_driver_chosen_laps_survive_picker_changes_and_shareable_link(monkeypatch):
+@pytest.mark.parametrize("year", [2025, 2026])
+def test_same_driver_chosen_laps_survive_picker_changes_and_shareable_link(monkeypatch, year):
     monkeypatch.setattr(onboard_page, "cached_races", lambda year: pd.DataFrame(
         [{"RoundNumber": 1, "EventName": "Test GP"}]))
     monkeypatch.setattr(onboard_page, "cached_weekend", lambda *args: LapWeekend())
     at = AppTest.from_string("from gridpulse.pitwall.onboard_page import render\nrender()", default_timeout=30)
-    at.query_params.update(year="2025", round="1", session="R", drivers="VER,VER", mode="laps", lap_a="10", lap_b="12")
+    at.query_params.update(year=str(year), round="1", session="R", drivers="VER,VER", mode="laps", lap_a="10", lap_b="12")
     at.run()
     assert not at.exception and at.selectbox(key="ob_b").value == "VER"
+    assert any("2026 energy context" in e.label for e in at.expander) == (year == 2026)
     text = "".join(h.proto.body for h in at.get("html"))
     assert "Max Verstappen · L10" in text and "Max Verstappen · L12" in text
     at.selectbox(key="ob_other_lap").set_value(11).run()

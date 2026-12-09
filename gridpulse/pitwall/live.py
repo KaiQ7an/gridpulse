@@ -1,6 +1,9 @@
 """Live timing pipeline: shared OpenF1 TTL polling and causal simulated live streams."""
 
 import os
+from collections import deque
+from copy import deepcopy
+from threading import Lock
 
 import pandas as pd
 import streamlit as st
@@ -15,6 +18,59 @@ from gridpulse.pitwall.data import (
     with_extras,
 )
 from gridpulse.sources import openf1
+
+
+def utc_now() -> pd.Timestamp:
+    return pd.Timestamp.now(tz="UTC")
+
+
+class LiveBuffer:
+    """Bounded, process-shared snapshots stamped when polling completed.
+
+    This adds a minimum display delay to the upstream feed; it cannot remove
+    source latency. Readers get copies so one visitor cannot mutate another's view.
+    """
+
+    def __init__(self):
+        self._snapshots = deque(maxlen=32)
+        self._lock = Lock()
+
+    def select(self, race: RaceData, delay: int, now: pd.Timestamp) -> RaceData | None:
+        if not 0 <= delay <= 60:
+            raise ValueError("display delay must be between 0 and 60 seconds")
+        now = pd.Timestamp(now)
+        if now.tzinfo is None:
+            now = now.tz_localize("UTC")
+        observed = race.live_observed_at
+        if observed is None:
+            observed = now  # Unknown receipt time must never be backdated.
+        observed = pd.Timestamp(observed)
+        if observed.tzinfo is None:
+            observed = observed.tz_localize("UTC")
+        cutoff = now - pd.Timedelta(seconds=delay)
+        with self._lock:
+            if not self._snapshots or observed > self._snapshots[-1][0]:
+                snapshot = deepcopy(race)
+                snapshot.live_observed_at = observed
+                self._snapshots.append((observed, snapshot))
+                # Keep two minutes and one boundary snapshot, within a hard count cap.
+                oldest = observed - pd.Timedelta(seconds=120)
+                while len(self._snapshots) > 1 and self._snapshots[1][0] < oldest:
+                    self._snapshots.popleft()
+            for stamp, snapshot in reversed(self._snapshots):
+                if stamp <= cutoff:
+                    return deepcopy(snapshot)
+        return None
+
+
+@st.cache_resource(show_spinner=False, max_entries=4)
+def _live_buffer(year: int, round_number: int, session: str, start: str) -> LiveBuffer:
+    return LiveBuffer()
+
+
+def delayed_live_race(race: RaceData, delay: int, now: pd.Timestamp | None = None) -> RaceData | None:
+    buffer = _live_buffer(race.year, race.round_number, race.session_name, str(race.start_utc))
+    return buffer.select(race, delay, utc_now() if now is None else now)
 
 
 def openf1_api_key() -> str | None:
@@ -112,4 +168,6 @@ def poll_openf1_live(
     )
     parts["session_name"] = SESSIONS[kind]
     parts["race_utc"] = pd.Timestamp(race_utc_iso)
-    return build_live_race(year, round_number, parts, scheduled_laps=scheduled_laps)
+    race = build_live_race(year, round_number, parts, scheduled_laps=scheduled_laps)
+    race.live_observed_at = utc_now()
+    return race

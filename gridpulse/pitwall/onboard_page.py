@@ -14,7 +14,7 @@ from gridpulse.onboard.data import (
     load_weekend,
     teammate_of,
 )
-from gridpulse.pitwall import charts, driver_picker, event_names, explain, ui
+from gridpulse.pitwall import charts, driver_picker, energy_view, event_names, explain, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
 from gridpulse.pitwall.navigation import integer, select_season
 from gridpulse.pitwall.timing import format_lap_time
@@ -250,6 +250,9 @@ def render() -> None:
             ui.note(f"Shared team colour: {a} is the solid line; {b} is dashed. "
                     f"The gap is above zero for {a}, below for {b}.")
         st.plotly_chart(charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom)), display_names), width="stretch", key="ob_tel")
+
+    if year == 2026:
+        energy_view.render(data, (a, b))
 
     left, right = st.columns([6, 5], gap="large")
     with left, st.container(border=True, key="card-map"):

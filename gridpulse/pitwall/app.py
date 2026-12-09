@@ -351,13 +351,35 @@ def race_view(race: RaceData) -> None:
     live_feed = ss.get("feed_mode") == "Live"
     if live_feed:
         active = live.active_live_session()
-        if active and (token := live.openf1_api_key()):
-            race = live.poll_openf1_live(
+        token = live.openf1_api_key()
+        if not active or not token:
+            st.warning("Live feed unavailable. Choose Replay or Live sim to continue.")
+            return
+        expected = (race.year, race.round_number, "S" if race.session_name == "Sprint" else "R")
+        if (active["year"], active["round"], active["kind"]) != expected:
+            st.info("The active session changed. Refresh the page to open its live feed.")
+            return
+        try:
+            fresh = live.poll_openf1_live(
                 active["year"], active["round"], active["kind"],
                 active["race_utc_iso"], active["scheduled_laps"], token,
             )
-            if race.live_lap:
-                ss.lap = race.live_lap
+        except Exception:
+            st.warning("Could not refresh the live feed. Waiting for the next poll.")
+            return
+        delay = ss.get("live_delay", 0)
+        race = live.delayed_live_race(fresh, delay)
+        if race is None:
+            st.info(f"Buffering {delay} s of display delay. Timing, messages, radio and strategy are hidden "
+                    "until a sufficiently old snapshot is available; this view retries every 10 s.")
+            return
+        if not race.live_lap:
+            st.info("Waiting for the first completed lap in the delayed feed.")
+            return
+        ss.lap = race.live_lap
+        age = max(0, (live.utc_now() - race.live_observed_at).total_seconds())
+        st.caption(f"Display delay: {delay} s · snapshot age: {age:.0f} s, plus upstream latency. "
+                   "All race panels use this snapshot. Adjust the delay to match your broadcast.")
     replay_controls(race.total_laps, live_feed=live_feed)
     lap = ss.lap
     if ss.get("feed_mode") == "Live sim":
@@ -535,6 +557,16 @@ def race_page() -> None:
     )
     if feed_mode in ("Live sim", "Live"):
         ss.no_spoilers = True
+    if feed_mode == "Live":
+        def reset_live_notifications():
+            ss.notes = []
+            ss.shown_lap = None
+            ss.pop("timeline_jump", None)
+
+        st.sidebar.slider("Broadcast display delay (s)", 0, 60, value=0, step=5, key="live_delay",
+                          on_change=reset_live_notifications,
+                          help="Minimum added delay after the server receives a snapshot. Upstream latency "
+                               "and the 10 s poll interval also apply. All race panels share the delay.")
     st.sidebar.toggle("No spoilers", key="no_spoilers", disabled=feed_mode in ("Live sim", "Live"),
                       help="Start on lap 1, focus on the starting grid and hide future pit-stop overlays")
     message = "Opening saved race…" if ss.replay_from_snapshot else "Loading race data. New sessions can take up to a minute."
@@ -556,11 +588,15 @@ def race_page() -> None:
             st.error(f"Couldn't load this race: {exc}")
             st.stop()
 
+    if feed_mode == "Live":
+        year, round_number = race.year, race.round_number
+        kind = "S" if race.session_name == "Sprint" else "R"
     reset_for_new_race((year, round_number, kind), race)
     if feed_mode == "Live" and race.live_lap:
         ss.lap = race.live_lap
         ss.playing = False
-    options = starting_order(race) if ss.no_spoilers else ui.driver_order(race.entrants, race.finish_order)
+    options = sorted(race.entrants["Driver"].tolist()) if feed_mode == "Live" else (
+        starting_order(race) if ss.no_spoilers else ui.driver_order(race.entrants, race.finish_order))
     display_names = explain.names(race)
     st.sidebar.multiselect("Focus drivers", options, key="focus", max_selections=6, format_func=display_names.get,
                            help="Highlighted in the tower and drawn in team colours on the charts")
