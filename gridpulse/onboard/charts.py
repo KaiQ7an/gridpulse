@@ -64,7 +64,7 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
             fig.add_trace(
                 go.Scatter(
                     x=d, y=aligned[f"{prefix}{col}"], mode="lines", name=name, legendgroup=name, showlegend=row == 2,
-                    line=dict(color=color, dash=dash, width=1.8, shape="hv" if col in ("Brake", "nGear") else "linear"),
+                    line=dict(color=color, dash=dash, width=2.3, shape="hv" if col in ("Brake", "nGear") else "linear"),
                     hovertemplate=f"<b>{name}</b> %{{x:.0f}} m<br>{fmt}<extra></extra>",
                 ),
                 row=row, col=1,

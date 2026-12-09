@@ -24,6 +24,9 @@ SESSION_NAMES = {
     "FP3": "Practice 3",
 }
 
+# Distinct comparison colours when team identity cannot distinguish the two laps.
+COMPARISON_COLORS = ("#0072B2", "#D55E00")
+
 def team_color(value) -> str:
     """Use this session's team colour; missing metadata gets a neutral fallback."""
     color = str(value).strip().lstrip("#")
@@ -55,11 +58,18 @@ class OnboardData:
 
     @property
     def colors(self) -> tuple[str, str]:
+        if self.comparison_colors:
+            return COMPARISON_COLORS
         return team_color(self.ref.team_color), team_color(self.other.team_color)
 
     @property
+    def comparison_colors(self) -> bool:
+        return (self.ref.team == self.other.team
+                or team_color(self.ref.team_color) == team_color(self.other.team_color))
+
+    @property
     def dashes(self) -> tuple[str, str]:
-        return "solid", "dash" if self.ref.team == self.other.team or self.colors[0] == self.colors[1] else "solid"
+        return "solid", "dash" if self.comparison_colors else "solid"
 
     @property
     def labels(self) -> tuple[str, str]:

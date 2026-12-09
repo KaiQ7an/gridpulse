@@ -247,7 +247,7 @@ def render() -> None:
         ui.note("Top panel: the gap along the lap, shaded in the colour of whoever is ahead. "
                 "Dotted lines mark corners, solid lines the sector boundaries.")
         if data.dashes[1] == "dash":
-            ui.note(f"Shared team colour: {a} is the solid line; {b} is dashed. "
+            ui.note(f"Comparison colours: {a} is blue and solid; {b} is orange and dashed. "
                     f"The gap is above zero for {a}, below for {b}.")
         st.plotly_chart(charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom)), display_names), width="stretch", key="ob_tel")
 
