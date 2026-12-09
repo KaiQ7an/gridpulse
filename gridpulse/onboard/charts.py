@@ -76,7 +76,7 @@ def raw_telemetry_figure(data: OnboardData) -> go.Figure:
             value_format = {"Speed": "%{y:.0f} km/h", "Throttle": "%{y:.0f}%", "nGear": "gear %{y:.0f}"}[channel]
             fig.add_scatter(x=xs, y=ys, name=label, legendgroup=label, showlegend=row == 1,
                             mode="lines", connectgaps=False, line=dict(color=color, width=2.3,
-                            shape="linear"),
+                            shape="spline" if channel == "nGear" else "linear", smoothing=1.3),
                             hovertemplate=f"<b>{label}</b><br>%{{x:.3f}} s<br>{value_format}<extra></extra>", row=row, col=1)
             fig.update_yaxes(title_text={"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake", "nGear": "Gear"}[channel],
                              row=row, col=1)
@@ -141,7 +141,8 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
             fig.add_trace(
                 go.Scatter(
                     x=d, y=aligned[f"{prefix}{col}"], mode="lines", name=name, legendgroup=name, showlegend=row == 2,
-                    line=dict(color=color, dash=dash, width=2.3, shape="linear"),
+                    line=dict(color=color, dash=dash, width=2.3,
+                              shape="spline" if col == "nGear" else "linear", smoothing=1.3),
                     hovertemplate=f"<b>{name}</b> %{{x:.0f}} m<br>{fmt}<extra></extra>",
                 ),
                 row=row, col=1,
