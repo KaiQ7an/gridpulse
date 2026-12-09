@@ -91,3 +91,27 @@ def test_simulated_live_mode_and_race_control_filters_render(monkeypatch):
     assert "SIMULATED LIVE" in markup and "pl-live-bar" in markup
     at.pills(key="rc_filter").set_value("Flags").run()
     assert not at.exception
+
+
+def test_real_live_mode_wires_active_openf1_session(monkeypatch):
+    monkeypatch.setenv("GRIDPULSE_OFFLINE", "1")
+    monkeypatch.setenv("OPENF1_API_KEY", "test-live-key")
+    parts = snapshots.load_race(2025, 14, "R")
+    live_race = build_live_race(2025, 14, live_slice(parts, 12), scheduled_laps=parts["total_laps"], completed_lap=12)
+    session = {
+        "year": 2025, "round": 14, "kind": "R", "event_name": "Hungarian Grand Prix",
+        "location": "Budapest", "race_utc_iso": "2025-08-03T13:00:00+00:00", "scheduled_laps": 70,
+    }
+    monkeypatch.setattr(live, "active_live_session", lambda now=None: session)
+    monkeypatch.setattr(live, "poll_openf1_live", lambda *args, **kwargs: live_race)
+
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params.update(year="2025", round="14", view="Gaps", mode="replay")
+    at.run()
+    assert not at.exception
+    assert "Live" in at.segmented_control(key="feed_mode").options
+    at.segmented_control(key="feed_mode").set_value("Live").run()
+    assert not at.exception
+    markup = "".join(h.proto.body for h in at.get("html"))
+    assert "OpenF1 · 10 s shared feed" in markup
+    assert at.slider(key="lap").value == 12

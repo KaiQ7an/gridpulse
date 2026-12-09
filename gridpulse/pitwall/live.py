@@ -28,6 +28,49 @@ def openf1_api_key() -> str | None:
     return str(secret).strip() or None
 
 
+@st.cache_data(ttl=60, show_spinner=False)
+def _schedule(year: int) -> pd.DataFrame:
+    import fastf1
+
+    from gridpulse.session import enable_cache
+
+    enable_cache()
+    return fastf1.get_event_schedule(year, include_testing=False)
+
+
+def active_live_session(now: pd.Timestamp | None = None) -> dict | None:
+    """Return the active F1 race/sprint metadata when `OPENF1_API_KEY` is configured and a session is live."""
+    if snapshots.offline() or not openf1_api_key():
+        return None
+    current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
+    if current.tzinfo is None:
+        current = current.tz_localize("UTC")
+    try:
+        schedule = _schedule(int(current.year))
+    except Exception:
+        return None
+    for row in schedule.itertuples():
+        for kind, col in (("R", "Session5DateUtc"), ("S", "Session3DateUtc")):
+            start = getattr(row, col, None)
+            if pd.isna(start):
+                continue
+            ts = pd.Timestamp(start)
+            ts = ts.tz_localize("UTC") if ts.tzinfo is None else ts.tz_convert("UTC")
+            if kind == "S" and "sprint" not in str(getattr(row, "EventFormat", "")):
+                continue
+            if ts - pd.Timedelta(minutes=30) <= current <= ts + pd.Timedelta(hours=4):
+                return {
+                    "year": int(current.year),
+                    "round": int(row.RoundNumber),
+                    "kind": kind,
+                    "event_name": str(row.EventName),
+                    "location": str(row.Location),
+                    "race_utc_iso": ts.isoformat(),
+                    "scheduled_laps": None,
+                }
+    return None
+
+
 @st.cache_resource(show_spinner=False, max_entries=4)
 def _base_parts(year: int, round_number: int, kind: str, revision: tuple) -> dict:
     parts = snapshots.load_race(year, round_number, kind)

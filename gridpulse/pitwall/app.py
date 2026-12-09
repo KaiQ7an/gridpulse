@@ -205,7 +205,7 @@ def weather_at(race: RaceData, time) -> pd.Series | None:
     return w.iloc[-1] if not w.empty else None
 
 
-def replay_controls(total_laps: int) -> None:
+def replay_controls(total_laps: int, *, live_feed: bool = False) -> None:
     """Media-player style bar: restart, play/pause, speed, lap slider."""
     ss = st.session_state
 
@@ -223,20 +223,23 @@ def replay_controls(total_laps: int) -> None:
             ss.goto_lap = None  # clear the box so the slider stays the source of truth
 
     with st.container(horizontal=True, vertical_alignment="center", key="controls", gap="medium"):
-        st.button("Lap 1", icon=":material/skip_previous:", on_click=restart, help="Back to the start")
+        st.button("Lap 1", icon=":material/skip_previous:", on_click=restart, help="Back to the start",
+                  disabled=live_feed)
         st.button(
             "Pause" if ss.playing else "Play",
             icon=":material/pause:" if ss.playing else ":material/play_arrow:",
             on_click=toggle_play,
             type="primary",
             width=104,
+            disabled=live_feed,
         )
         st.segmented_control("Speed", list(SPEEDS), key="speed", required=True, label_visibility="collapsed",
-                             help="Replay speed: 1× is two seconds per lap")
+                             disabled=live_feed, help="Replay speed: 1× is two seconds per lap")
         st.number_input("Go to lap", 1, total_laps, value=None, step=1, key="goto_lap", on_change=jump,
-                        placeholder="Lap…", label_visibility="collapsed", width=96, disabled=ss.playing,
-                        help="Type a lap number and press Enter")
-        st.slider("Lap", 1, total_laps, key="lap", disabled=ss.playing, label_visibility="collapsed", width="stretch")
+                        placeholder="Lap…", label_visibility="collapsed", width=96,
+                        disabled=ss.playing or live_feed, help="Type a lap number and press Enter")
+        st.slider("Lap", 1, total_laps, key="lap", disabled=ss.playing or live_feed,
+                  label_visibility="collapsed", width="stretch")
 
 
 def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int,
@@ -337,7 +340,7 @@ def race_view(race: RaceData) -> None:
         ss.notes = []
         ss.shown_lap = None
     interval = SPEEDS[ss.speed]
-    if ss.get("timer") != (ss.playing, interval):
+    if ss.get("timer") != (ss.playing, interval, ss.get("feed_mode", "Replay")):
         st.rerun()  # play/pause or speed changed: rebuild the fragment with the right timer
     if ss.playing:
         ss.lap = min(ss.lap + 1, race.total_laps)
@@ -345,7 +348,17 @@ def race_view(race: RaceData) -> None:
             ss.playing = False
             st.rerun()
 
-    replay_controls(race.total_laps)
+    live_feed = ss.get("feed_mode") == "Live"
+    if live_feed:
+        active = live.active_live_session()
+        if active and (token := live.openf1_api_key()):
+            race = live.poll_openf1_live(
+                active["year"], active["round"], active["kind"],
+                active["race_utc_iso"], active["scheduled_laps"], token,
+            )
+            if race.live_lap:
+                ss.lap = race.live_lap
+    replay_controls(race.total_laps, live_feed=live_feed)
     lap = ss.lap
     if ss.get("feed_mode") == "Live sim":
         kind = "S" if race.session_name == "Sprint" else "R"
@@ -360,7 +373,7 @@ def race_view(race: RaceData) -> None:
     display_names = explain.names(race)
     context = explain.prepare(race, tower, lap) if ss.view == 'Strategy' else None
     if race.is_live:
-        ui.live_banner(race, lap, clock=lap_clock(race, lap), simulated=True)
+        ui.live_banner(race, lap, clock=lap_clock(race, lap), simulated=not live_feed)
     # Answer the visitor's question before the detailed status and two-column workbench.
     styles.inject('learn.css')
     summary = explain.situation(race, tower, lap)
@@ -507,25 +520,34 @@ def race_page() -> None:
     ss.setdefault("view", "Gaps")  # keep the familiar overview; strategy tools are first in the switcher
 
     ui.sidebar_brand("Race replay, lap by lap")
+    active_live = live.active_live_session()
+    feed_options = ["Replay", "Live sim", "Live"] if active_live else ["Replay", "Live sim"]
+    if ss.get("feed_mode") not in feed_options:
+        ss.feed_mode = "Replay"
     year, round_number, kind = choose_race()
     feed_mode = st.sidebar.segmented_control(
         "Feed mode",
-        ["Replay", "Live sim"],
-        default="Replay",
+        feed_options,
         key="feed_mode",
         required=True,
         help="Replay opens the saved race; Live sim rebuilds each lap through the unfinished live-stream pipeline with zero future laps.",
     )
-    if feed_mode == "Live sim":
+    if feed_mode in ("Live sim", "Live"):
         ss.no_spoilers = True
-    st.sidebar.toggle("No spoilers", key="no_spoilers", disabled=feed_mode == "Live sim",
+    st.sidebar.toggle("No spoilers", key="no_spoilers", disabled=feed_mode in ("Live sim", "Live"),
                       help="Start on lap 1, focus on the starting grid and hide future pit-stop overlays")
     message = "Opening saved race…" if ss.replay_from_snapshot else "Loading race data. New sessions can take up to a minute."
     event = snapshots.race_metadata(year, round_number, kind) or {}
     name = event_names.title(year, event.get('event_name', f'Round {round_number}'), event.get('location', ''))
     with ui.loading(f"Opening {year} {name}", "Preparing timing, tyres and strategy. " + message), st.spinner(message):
         try:
-            race = cached_race(year, round_number, kind)
+            if feed_mode == "Live" and active_live and (token := live.openf1_api_key()):
+                race = live.poll_openf1_live(
+                    active_live["year"], active_live["round"], active_live["kind"],
+                    active_live["race_utc_iso"], active_live["scheduled_laps"], token,
+                )
+            else:
+                race = cached_race(year, round_number, kind)
         except TimingUnavailable as exc:
             st.warning(str(exc), icon=":material/cloud_off:")
             st.stop()
@@ -534,6 +556,9 @@ def race_page() -> None:
             st.stop()
 
     reset_for_new_race((year, round_number, kind), race)
+    if feed_mode == "Live" and race.live_lap:
+        ss.lap = race.live_lap
+        ss.playing = False
     options = starting_order(race) if ss.no_spoilers else ui.driver_order(race.entrants, race.finish_order)
     display_names = explain.names(race)
     st.sidebar.multiselect("Focus drivers", options, key="focus", max_selections=6, format_func=display_names.get,
@@ -559,8 +584,9 @@ def race_page() -> None:
         st.warning(f"{race.source} is missing about {1 - race.coverage:.0%} of this race's laps, so the replay has "
                    "gaps: on those laps cars can look out of order or a lap down.", icon=":material/warning:")
     interval = SPEEDS[ss.speed]
-    ss.timer = (ss.playing, interval)  # what the fragment's timer is built with
-    st.fragment(race_view, run_every=interval if ss.playing else None)(race)
+    run_every = 10.0 if feed_mode == "Live" else (interval if ss.playing else None)
+    ss.timer = (ss.playing, interval, feed_mode)  # what the fragment's timer is built with
+    st.fragment(race_view, run_every=run_every)(race)
 
 
 def main() -> None:
