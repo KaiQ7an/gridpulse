@@ -17,8 +17,7 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 - [x] Speed, throttle, brake and gear against distance on each driver's fastest lap
 - [x] Delta-time trace (laps aligned by GPS position, not integrated distance) and a track map
       coloured by who was faster in each mini-sector
-- [x] Corner-by-corner table: minimum speed and time gained
-- [ ] Braking points and throttle application per corner
+- [x] Corner-by-corner table: minimum speed, braking points, throttle application and time gained
 - [ ] Compare a driver's laps across a stint, not only the fastest
 
 ## 3. `undercut`: pit-stop strategy explorer (done)

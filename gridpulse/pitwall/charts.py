@@ -318,7 +318,7 @@ def _bar_layout(fig: go.Figure, n: int, title: str, values: pd.Series) -> go.Fig
     plotstyle.apply(fig)
     if len(values):
         fig.update_xaxes(range=[0, float(values.max()) * 1.18])  # bars from zero; room for the labels
-    fig.update_xaxes(title=title)
+    fig.update_xaxes(title=title, tickangle=0, nticks=4)
     fig.update_yaxes(title=None)
     return fig
 
@@ -476,6 +476,14 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
     return fig
 
 
+def _round_ticks(values) -> list:
+    items = list(values)
+    if len(items) <= 10:
+        return items
+    indices = sorted(set(np.linspace(0, len(items) - 1, 5 if len(items) > 16 else 6).round().astype(int)))
+    return [items[i] for i in indices]
+
+
 def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: list[str], color: str) -> go.Figure:
     """Each driver's Grand Prix finishing position round by round; a cross at the foot for a DNF."""
     names = dict(zip(rounds["Round"], rounds["Location"]))
@@ -509,7 +517,8 @@ def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: lis
     ticks = [t for t in (1, 3, 5, 10, 15, 20) if t <= floor - 2]  # keep P20 clear of the DNF row
     fig.update_yaxes(title="Finished", autorange=False, range=[floor + 0.7, 0.3], tickvals=ticks + [floor],
                      ticktext=[f"P{t}" for t in ticks] + ["DNF"])
-    fig.update_xaxes(title=None, tickvals=rounds["Round"], ticktext=[f"R{r}" for r in rounds["Round"]],
+    shown_r = _round_ticks(rounds["Round"])
+    fig.update_xaxes(title=None, tickvals=shown_r, ticktext=[f"R{r}" for r in shown_r], tickangle=0,
                      range=[0.5, rounds["Round"].max() + 0.5] if len(rounds) else None)
     return fig
 
@@ -600,7 +609,8 @@ def points_progress_chart(progress: pd.DataFrame, lines: list[tuple[str, str, st
     fig.update_layout(height=340, margin=dict(l=10, r=max(48, 7 * longest + 14), t=30 if legend else 10, b=10),
                       hovermode="x unified", showlegend=legend, legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
     plotstyle.apply(fig)
-    fig.update_xaxes(title=None, tickvals=list(progress.index), ticktext=[f"R{r}" for r in progress.index])
+    shown_idx = _round_ticks(progress.index)
+    fig.update_xaxes(title=None, tickvals=shown_idx, ticktext=[f"R{r}" for r in shown_idx], tickangle=0)
     fig.update_yaxes(title="Points", rangemode="tozero")
     return fig
 

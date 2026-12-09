@@ -117,8 +117,28 @@ def minisectors(aligned: pd.DataFrame, n: int = 25) -> pd.DataFrame:
     return out
 
 
+def _corner_inputs(aligned: pd.DataFrame, apex: float, prefix: str) -> tuple[int | None, int | None]:
+    """Metres before apex where braking starts, and metres after min-speed to reach 98% throttle."""
+    brake_col, throttle_col, speed_col = f"{prefix}Brake", f"{prefix}Throttle", f"{prefix}Speed"
+    brake_m = throttle_m = None
+    if brake_col in aligned:
+        approach = aligned[(aligned["Distance"] >= apex - 250.0) & (aligned["Distance"] <= apex + 20.0)]
+        braking = approach[approach[brake_col] >= 0.5]
+        if not braking.empty:
+            brake_m = round(float(apex - braking["Distance"].iloc[0]))
+    if throttle_col in aligned and speed_col in aligned:
+        local = aligned[(aligned["Distance"] >= apex - 60.0) & (aligned["Distance"] <= apex + 60.0)]
+        if not local.empty:
+            min_d = float(local.loc[local[speed_col].idxmin(), "Distance"])
+            exit_part = aligned[(aligned["Distance"] >= min_d) & (aligned["Distance"] <= min_d + 200.0)]
+            full = exit_part[exit_part[throttle_col] >= 98.0]
+            if not full.empty:
+                throttle_m = round(float(full["Distance"].iloc[0] - min_d))
+    return brake_m, throttle_m
+
+
 def corner_speeds(ref: pd.DataFrame, other: pd.DataFrame, corners: pd.DataFrame, window: float = 60.0) -> pd.DataFrame:
-    """Minimum speed of each driver around every corner, plus time gained through it.
+    """Minimum speed, braking approach, throttle exit and time gained around every corner.
 
     `corners` is FastF1's circuit info (Number, Letter, Distance). The window
     is +/- `window` metres around the corner's apex marker.
@@ -130,17 +150,25 @@ def corner_speeds(ref: pd.DataFrame, other: pd.DataFrame, corners: pd.DataFrame,
         part = aligned[(aligned["Distance"] >= lo) & (aligned["Distance"] <= hi)]
         if part.empty:
             continue
+        ref_brake, ref_throttle = _corner_inputs(aligned, float(c["Distance"]), "Ref")
+        other_brake, other_throttle = _corner_inputs(aligned, float(c["Distance"]), "Other")
         rows.append(
             {
                 "Corner": f"{int(c['Number'])}{c.get('Letter') or ''}",
                 "Distance": round(float(c["Distance"])),
                 "RefMinSpeed": round(float(part["RefSpeed"].min())),
                 "OtherMinSpeed": round(float(part["OtherSpeed"].min())),
+                "RefBrakeM": ref_brake,
+                "OtherBrakeM": other_brake,
+                "RefThrottleM": ref_throttle,
+                "OtherThrottleM": other_throttle,
                 # Change in the gap across the corner window: > 0, ref gained time.
                 "Gain": round(float(part["Delta"].iloc[-1] - part["Delta"].iloc[0]), 3),
             }
         )
-    out = pd.DataFrame(rows, columns=["Corner", "Distance", "RefMinSpeed", "OtherMinSpeed", "Gain"])
+    cols = ["Corner", "Distance", "RefMinSpeed", "OtherMinSpeed",
+            "RefBrakeM", "OtherBrakeM", "RefThrottleM", "OtherThrottleM", "Gain"]
+    out = pd.DataFrame(rows, columns=cols)
     out["SpeedDiff"] = out["RefMinSpeed"] - out["OtherMinSpeed"]
     return out
 

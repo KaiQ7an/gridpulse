@@ -56,7 +56,7 @@ def render() -> None:
     ui.label("Featured strategy moments")
     cols = st.columns(len(FEATURED), gap="small")
     for col, moment in zip(cols, FEATURED):
-        with col, st.container(border=True, key=f"card-featured-{moment.year}-{moment.round}"):
+        with col, st.container(border=True, height="stretch", key=f"card-featured-{moment.year}-{moment.round}"):
             st.html(f'<div style="font-weight:700;margin-bottom:4px">{moment.question}</div>'
                     f'<div class="pl-note" style="margin-bottom:6px">{moment.context}</div>')
             if "Race replay" in pages:
@@ -82,7 +82,7 @@ def render() -> None:
 
 def cards(items: list[tuple[str, str]]) -> None:
     for col, (title, what) in zip(st.columns(len(items), gap="medium"), items):
-        with col, st.container(border=True, key=f"card-about-{title.lower().replace(' ', '-')}"):
+        with col, st.container(border=True, height="stretch", key=f"card-about-{title.lower().replace(' ', '-')}"):
             ui.label(title)
             ui.note(what)
             if title in pages:

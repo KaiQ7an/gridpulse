@@ -76,8 +76,8 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
                            showarrow=False, yanchor="bottom", font=dict(size=9, color=MUTED))
     for n, x in enumerate(sector_marks, start=1):
         fig.add_vline(x=x, line=dict(color=SECTOR_LINE, width=1.2))
-        fig.add_annotation(x=x, y=1, yref="y domain", text=f"S{n} | S{n + 1}", showarrow=False, yanchor="top",
-                           xanchor="center", font=dict(size=9, color=MUTED))
+        fig.add_annotation(x=x, y=0.5, yref="y domain", text=f"S{n} | S{n + 1}", showarrow=False, yanchor="middle",
+                           xanchor="left", xshift=4, font=dict(size=9, color=MUTED))
 
     titles = ["Gap (s)", "Speed (km/h)", "Throttle (%)", "Brake", "Gear"]
     for row, title in enumerate(titles, start=1):
@@ -156,6 +156,12 @@ def track_map(data: OnboardData, sectors) -> go.Figure:
     return fig
 
 
+def _short_label(label: str) -> str:
+    head, sep, tail = label.partition(" · ")
+    last = head.split()[-1] if head.split() else head
+    return f"{last}{sep}{tail}" if sep else last
+
+
 def corner_gains(corners: pd.DataFrame, ref: str, other: str, *,
                  ref_color: str = FALLBACK_TEAM_COLOR, other_color: str = FALLBACK_TEAM_COLOR,
                  distinguish: bool = False) -> go.Figure:
@@ -175,11 +181,12 @@ def corner_gains(corners: pd.DataFrame, ref: str, other: str, *,
     )
     lim = max(0.05, float(c["Gain"].abs().max()) * 1.2) if len(c) else 0.1
     fig.add_vline(x=0, line=dict(color="rgba(128,128,128,0.5)", width=1))
-    for text, x, color, anchor in ((f"{ref} gains →", lim, ref_color, "right"),
-                                   (f"← {other} gains", -lim, other_color, "left")):
-        fig.add_annotation(x=x, y=1, yref="paper", text=text, showarrow=False, xanchor=anchor, yanchor="bottom",
+    ref_short, other_short = _short_label(ref), _short_label(other)
+    for text, x, color, anchor in ((f"{ref_short} →", lim, ref_color, "right"),
+                                   (f"← {other_short}", -lim, other_color, "left")):
+        fig.add_annotation(x=x, y=1.01, yref="paper", text=text, showarrow=False, xanchor=anchor, yanchor="bottom",
                            font=dict(size=10, color=color))
-    fig.update_layout(height=max(320, 22 * len(c) + 90), margin=dict(l=10, r=10, t=30, b=10), bargap=0.25)
+    fig.update_layout(height=max(320, 22 * len(c) + 90), margin=dict(l=10, r=10, t=36, b=10), bargap=0.25)
     plotstyle.apply(fig)
     fig.update_xaxes(range=[-lim, lim], title="Time gained through the corner (s)")
     fig.update_yaxes(showgrid=False)

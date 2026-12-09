@@ -37,7 +37,8 @@ def render(series: str, kind: str, identity: str, year: int):
             position = int(record["position"]) if record.get("position") else None
             details = [record["session"], f"P{position}" if position else ""]
             if record.get("points") is not None:
-                details.append(f"{record['points']:g} pts")
+                unit = "pt" if record["points"] == 1 else "pts"
+                details.append(f"{record['points']:g} {unit}")
             if kind == "teams" and record.get("driver"):
                 details.append(record.get("name") or record["driver"])
             elif record.get("team"):

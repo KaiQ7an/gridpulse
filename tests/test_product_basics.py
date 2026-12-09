@@ -173,3 +173,12 @@ def test_strategy_focus_comparison_and_what_if_scenario(monkeypatch):
     updated = ''.join(h.proto.body for h in at.get('html'))
     assert 'What-if Safety car loss' in updated
     assert 'What-if Safety car scenario active' in updated
+
+
+def test_singular_point_milestone_and_2026_season_headline(monkeypatch):
+    monkeypatch.setenv('GRIDPULSE_OFFLINE', '1')
+    at = AppTest.from_string('from gridpulse.pitwall import milestone_cards\nmilestone_cards.render("f1", "drivers", "HIR", 2026)', default_timeout=60)
+    at.run()
+    assert not at.exception
+    markup = ''.join(h.proto.body for h in at.get('html'))
+    assert '1 pt ·' in markup and '1 pts' not in markup

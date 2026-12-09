@@ -5,6 +5,7 @@ import html
 import pandas as pd
 import streamlit as st
 
+from gridpulse.drivers.profiles import profile as driver_profile
 from gridpulse.pitwall import charts, driver_intro, tables, ui
 from gridpulse.pitwall.navigation import select_season, url
 from gridpulse.pitwall.teams_page import cached_season
@@ -44,7 +45,8 @@ def render() -> None:
     drivers = table["Driver"].tolist()
     if ss.get("driver_pick") not in drivers:
         ss.driver_pick = drivers[0]
-    label = {r.Driver: f"P{i} · {r.FullName} · {r.Team}" for i, r in enumerate(table.itertuples(), start=1)}
+    label = {r.Driver: f"P{i} · {driver_profile('f1', r.Driver).get('name') or r.FullName} · {r.Team}"
+             for i, r in enumerate(table.itertuples(), start=1)}
     driver = st.selectbox("Driver", drivers, key="driver_pick", format_func=label.get, label_visibility="collapsed")
     if dict(st.query_params) != {"year": str(year), "driver": driver}:  # keep the address shareable
         st.query_params.from_dict({"year": str(year), "driver": driver})
@@ -55,12 +57,13 @@ def render() -> None:
     team = me["Team"]
     color = season.colors.get(team, "#888888")
     teams = list(dict.fromkeys(rows["Team"]))
-    ui.header(f"{year} season · drivers' P{drivers.index(driver) + 1}", str(me["FullName"]),
+    display_name = driver_profile("f1", driver).get("name") or str(me["FullName"])
+    ui.header(f"{year} season · drivers' P{drivers.index(driver) + 1}", display_name,
               " then ".join(teams),
               title_html=f'<span style="display:inline-block;width:10px;height:0.9em;background:{color};'
                          f'border-radius:2px;margin-right:12px;vertical-align:-2px"></span>'
-                         f'{html.escape(str(me["FullName"]))}')
-    driver_intro.render("f1", driver, year, str(me["FullName"]), team=" then ".join(teams))
+                         f'{html.escape(display_name)}')
+    driver_intro.render("f1", driver, year, display_name, team=" then ".join(teams))
     strips(rows, me, season, driver)
     with st.container(horizontal=True, gap="small"):
         st.link_button("Season standings", url("season", year=year))

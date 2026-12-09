@@ -101,7 +101,7 @@ def headline(year: int, drivers: pd.DataFrame, teams: pd.DataFrame, winners: pd.
     margin = first["Points"] - second["Points"]
     gap = "level on points with" if margin == 0 else f"by {margin:g} point{'' if margin == 1 else 's'} from"
     rounds = len(winners)
-    if year < date.today().year and complete:
+    if year <= date.today().year and complete:
         return (f"{year} season · final standings after {rounds} rounds", f"{year} championship",
                 f"{first['FullName']} champion {gap} {second['FullName']}; "
                 f"{teams.iloc[0]['Team']} take the constructors' title.")

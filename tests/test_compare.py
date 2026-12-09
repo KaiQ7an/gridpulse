@@ -189,3 +189,18 @@ def test_summarise_names_sectors_and_corners():
     assert "VER took sectors 1 and 3; LEC was 0.130 s faster in sector 2." in text
     assert "VER's biggest gains came at T1 and T4" in text
     assert "LEC's biggest gains came at T7" in text
+
+
+def test_corner_speeds_reports_braking_approach_and_full_throttle_exit():
+    ref = make_lap([260, 80, 260], length=1000, points=501)
+    other = ref.copy()
+    d = ref["Distance"]
+    ref["Brake"] = (d >= 410) & (d <= 480)
+    other["Brake"] = (d >= 390) & (d <= 480)  # other brakes 20 m earlier
+    ref["Throttle"] = np.where((d >= 410) & (d < 520), 0.0, 100.0)
+    other["Throttle"] = np.where((d >= 390) & (d < 550), 0.0, 100.0)
+    corners = pd.DataFrame({"Number": [1], "Letter": [""], "Distance": [500.0]})
+    row = corner_speeds(ref, other, corners, window=80).iloc[0]
+    assert row["RefBrakeM"] == 90
+    assert row["OtherBrakeM"] == 110
+    assert row["RefThrottleM"] < row["OtherThrottleM"]

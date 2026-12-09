@@ -196,8 +196,9 @@ def points_chart(season: dict, selected: list[str], category="drivers") -> go.Fi
                                  line=dict(color=shade, width=2.5, dash=dash),
                                  customdata=points[["event", "earned"]],
                                  hovertemplate="%{customdata[0]}<br>%{y:g} points (+%{customdata[1]:g})<extra>%{fullData.name}</extra>"))
-    fig.update_layout(height=420, margin=dict(l=10, r=10, t=15, b=10), hovermode="x unified",
-                      legend=dict(orientation="h", y=-0.2), uirevision=f"dtm-{season['year']}-{category}")
+    fig.update_layout(height=420, margin=dict(l=10, r=10, t=36, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+                      uirevision=f"dtm-{season['year']}-{category}")
     fig.update_xaxes(title="Race (two per weekend)", dtick=1)
     fig.update_yaxes(title="Cumulative points", rangemode="tozero")
     plotstyle.apply(fig)

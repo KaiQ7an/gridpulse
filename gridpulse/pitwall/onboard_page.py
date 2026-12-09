@@ -145,13 +145,18 @@ def render() -> None:
         st.warning("Fewer than two drivers set a lap time in this session.")
         st.stop()
     requested_key, requested_drivers = ss.pop("ob_requested_drivers", (None, []))
+    invalid_drivers: list[str] = []
     if requested_key == (year, round_number, kind):
-        requested = [d for d in requested_drivers if d in set(drivers["Driver"])]
+        valid_set = set(drivers["Driver"])
+        invalid_drivers = [d for d in requested_drivers if d not in valid_set]
+        requested = [d for d in requested_drivers if d in valid_set]
         if requested:
             ss.ob_a = requested[0]
             ss.ob_prev_a = requested[0]
             if len(requested) > 1:
                 ss.ob_b = requested[1]
+    if invalid_drivers:
+        st.sidebar.caption(f"Driver code not in this session: {', '.join(invalid_drivers)}.")
     mode = st.sidebar.segmented_control("Comparison", ["Fastest laps", "Choose laps"], default="Fastest laps",
                                         key="ob_mode", required=True)
     a, b = pick_drivers(drivers, allow_same=mode == "Choose laps")
@@ -256,9 +261,19 @@ def render() -> None:
         ui.note("Time gained through each corner; hover for minimum speeds.")
         st.plotly_chart(corner_gains(corners, a, b, ref_color=ref_color, other_color=other_color,
                                     distinguish=data.dashes[1] == "dash"), width="stretch", key="ob_corners")
-        with st.expander("Table"):
-            table = corners.rename(
-                columns={"RefMinSpeed": f"{a} km/h", "OtherMinSpeed": f"{b} km/h", "SpeedDiff": "Diff",
-                         "Gain": f"{a} gain (s)"}
-            )[["Corner", f"{a} km/h", f"{b} km/h", "Diff", f"{a} gain (s)"]]
-            st.dataframe(table, hide_index=True, width="stretch")
+    with st.expander("Corner-by-corner breakdown · speed, braking & throttle"):
+        table = corners.rename(
+            columns={
+                "RefMinSpeed": f"{a} km/h",
+                "OtherMinSpeed": f"{b} km/h",
+                "SpeedDiff": "Speed diff",
+                "RefBrakeM": f"{a} brake (m)",
+                "OtherBrakeM": f"{b} brake (m)",
+                "RefThrottleM": f"{a} full throttle (+m)",
+                "OtherThrottleM": f"{b} full throttle (+m)",
+                "Gain": f"{a} gain (s)",
+            }
+        )[["Corner", f"{a} km/h", f"{b} km/h", "Speed diff", f"{a} brake (m)", f"{b} brake (m)",
+           f"{a} full throttle (+m)", f"{b} full throttle (+m)", f"{a} gain (s)"]]
+        st.caption("Brake (m) = metres before apex where braking begins. Full throttle (+m) = metres after minimum speed to reach 98%+ throttle.")
+        st.dataframe(table, hide_index=True, width="stretch")

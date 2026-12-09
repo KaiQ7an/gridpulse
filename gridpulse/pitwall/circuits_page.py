@@ -130,7 +130,8 @@ def render_comparison() -> None:
     ui.header("Circuit atlas · compare", "Different tracks. Different demands.",
               "Choose two or three venues. Hover the bars to inspect values and saved-race coverage.")
     selected = st.multiselect("Circuits to compare", [c["slug"] for c in catalog()], key="atlas_compared",
-                             max_selections=3, format_func=lambda s: f"{circuit_fact(s)['city']} · {circuit_fact(s)['country']}")
+                             max_selections=3,
+                             format_func=lambda s: f"{circuit_fact(s)['name']} · {circuit_fact(s)['city']} · {circuit_fact(s)['country']}")
     metric = st.segmented_control("Compare metric", list(COMPARE_METRICS.values()), required=True,
                                    key="atlas_compare_metric", width="stretch", wrap=True)
     metric_code = next(k for k, v in COMPARE_METRICS.items() if v == metric)
@@ -144,7 +145,6 @@ def render_comparison() -> None:
     ss.atlas_metric_link = (current, metric_code)
     if len(selected) < 2:
         st.info("Select at least two circuits to compare, up to three.")
-    if not selected:
         return
     facts = [circuit_fact(s) for s in selected]
     histories = {c["key"]: cached_years(c["key"]) for c in facts}
@@ -220,7 +220,7 @@ def render_atlas(region: str) -> None:
     if region == "world":
         columns = st.columns(4, gap="small")
         for col, (key, info) in zip(columns, [(k, v) for k, v in REGIONS.items() if k != "world"]):
-            with col, st.container(border=True, key=f"card-atlas-region-{key}"):
+            with col, st.container(border=True, height="stretch", key=f"card-atlas-region-{key}"):
                 st.html(f'<div class="atlas-region-name">{html.escape(info["name"])}</div>'
                         f'<div class="atlas-card-meta">{len(in_region(key))} circuits</div>')
                 st.button(f"Explore {info['name']}", key=f"atlas-region-{key}", on_click=navigate, args=(key,),

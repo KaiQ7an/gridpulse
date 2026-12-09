@@ -133,7 +133,9 @@ def quali_table(results, ideal, colors: dict[str, str], names=None) -> None:
             final = r.Q3 if pd.notna(r.Q3) else own
         else:
             final = getattr(r, r.Out)
-        gap = "" if pd.isna(final) or pd.isna(pole) else ("Pole" if final == pole else f"+{final - pole:.3f}")
+        gap = '<span class="muted">–</span>' if pd.isna(final) or pd.isna(pole) else (
+            "Pole" if final == pole else f"+{final - pole:.3f}"
+        )
         lap = ideal.loc[r.Driver] if r.Driver in getattr(ideal, "index", []) else None
         ideal_html = ""
         if lap is not None and pd.notna(lap["Ideal"]):
@@ -233,7 +235,7 @@ def standings_table(table, colors: dict[str, str], year: int) -> None:
             f'<span class="num">{r.Wins or ""}</span><span class="num"><b>{r.Points:g}</b></span>'
             f'<span class="num muted">{gap}</span></div>'
         )
-    st.html(head + "".join(rows))
+    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
 
 
 def results_matrix(results, table, rounds, poles, fastest, colors: dict[str, str], year: int) -> None:
@@ -286,7 +288,7 @@ def round_winners_table(winners, results, colors: dict[str, str], year: int) -> 
             f"<span>{who(w.Round, w.Fastest)}</span>"
             f"<span>{who(w.Round, w.SprintWinner) if w.Sprint else ''}</span></div>"
         )
-    st.html(head + "".join(rows))
+    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
 
 
 def circuit_years_table(years) -> None:
@@ -320,4 +322,4 @@ def circuit_years_table(years) -> None:
             f'<span>{html.escape(", ".join(flags)) if flags else "<span class=muted>none</span>"}</span>'
             f"<span>{tyres}</span></div>"
         )
-    st.html(head + "".join(rows))
+    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')

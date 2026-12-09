@@ -72,3 +72,15 @@ def test_missing_rounds_are_found_against_the_completed_calendar(monkeypatch):
     monkeypatch.setattr(snapshots, "races", lambda year: saved[saved.RoundNumber != 24])
     season = load_season(2025)
     assert season.missing == [24] and not season.complete
+
+
+def test_2026_season_is_complete_after_23_rounds(monkeypatch):
+    from gridpulse.pitwall.season_page import headline
+    from gridpulse.season.data import round_winners
+
+    monkeypatch.setenv("GRIDPULSE_OFFLINE", "1")
+    season = load_season(2026)
+    assert season.complete and not season.missing and not season.missing_sprints
+    text = " ".join(headline(2026, driver_standings(season), standings(season), round_winners(season),
+                             complete=season.complete))
+    assert "final standings after 23 rounds" in text and "champion " in text
