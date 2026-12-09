@@ -32,6 +32,15 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .pl-stat.sec:focus-visible { outline: 2px solid #55bfff; outline-offset: 3px; }
 
 /* Replay status: primary timing above one compact row of sectors and weather. */
+.pl-live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 8px 12px; margin: 4px 0 8px;
+  border: 1px solid rgba(225, 6, 0, 0.35); border-radius: 9px; background: rgba(225, 6, 0, 0.06); font-size: 0.85rem; }
+.pl-live-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px;
+  background: #E10600; color: #fff; font-size: 0.68rem; font-weight: 800; letter-spacing: 0.08em; }
+.pl-live-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; animation: pl-live-pulse 1.3s ease-in-out infinite; }
+@keyframes pl-live-pulse { 50% { opacity: 0.35; } }
+.pl-live-rc { flex: 1 1 240px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-live-meta { font-size: 0.76rem; color: var(--gp-muted); font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) { .pl-live-dot { animation: none; } }
 .pl-replay-status { border: 1px solid rgba(128,128,128,.22); border-radius: 9px; margin: 0 0 2px; }
 .pl-status-main { display: grid; grid-template-columns: .65fr .8fr 1fr 1.7fr; }
 .pl-status-details { display: flex; flex-wrap: wrap; border-top: 1px solid rgba(128,128,128,.16); }

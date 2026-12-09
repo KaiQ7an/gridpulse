@@ -9,6 +9,7 @@ finished race doesn't change.
 
 import hashlib
 import json
+import os
 import re
 import time
 
@@ -30,7 +31,12 @@ class OpenF1Error(RuntimeError):
     pass
 
 
-def get(endpoint: str, cache: bool = True, refresh: bool = False, **params) -> list[dict]:
+def request_headers(api_key: str | None = None) -> dict[str, str]:
+    token = (api_key if api_key is not None else os.environ.get("OPENF1_API_KEY", "")).strip()
+    return {**HEADERS, "Authorization": f"Bearer {token}"} if token else HEADERS
+
+
+def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str | None = None, **params) -> list[dict]:
     """GET an OpenF1 endpoint, politely rate-limited, cached on disk (`refresh` skips the cached copy)."""
     global _last_call
     key = hashlib.sha1(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()[:16]
@@ -38,13 +44,14 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, **params) -> l
     if cache and not refresh and path.exists():
         return json.loads(path.read_text())
 
+    headers = request_headers(api_key)
     for attempt in range(6):
         wait = 0.35 - (time.monotonic() - _last_call)
         if wait > 0:
             time.sleep(wait)
         _last_call = time.monotonic()
         try:
-            resp = requests.get(API + endpoint, params=params, headers=HEADERS, timeout=30)
+            resp = requests.get(API + endpoint, params=params, headers=headers, timeout=30)
         except requests.RequestException as exc:
             raise OpenF1Error(f"couldn't reach OpenF1 ({exc.__class__.__name__})") from None
         if resp.status_code == 429:  # rate limited: back off and retry
@@ -62,7 +69,8 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, **params) -> l
     raise OpenF1Error(f"OpenF1 {endpoint} kept rate-limiting us; try again in a minute")
 
 
-def find_session(year: int, race_date_utc: pd.Timestamp, session_name: str = "Race") -> dict:
+def find_session(year: int, race_date_utc: pd.Timestamp, session_name: str = "Race", *,
+                 api_key: str | None = None) -> dict:
     """The OpenF1 session that starts on the same UTC day as the race in FastF1's schedule."""
     if year < FIRST_SEASON:
         raise OpenF1Error(f"OpenF1 starts in {FIRST_SEASON}")
@@ -70,7 +78,7 @@ def find_session(year: int, race_date_utc: pd.Timestamp, session_name: str = "Ra
         else pd.Timestamp(race_date_utc).normalize()
     # The season's session list only grows, so the cached copy does until it lacks this day.
     for refresh in (False, True):
-        for s in get("sessions", refresh=refresh, year=year, session_name=session_name):
+        for s in get("sessions", refresh=refresh, api_key=api_key, year=year, session_name=session_name):
             start = pd.Timestamp(s["date_start"]).tz_convert(None).normalize()
             if start == day and not s.get("is_cancelled"):
                 return s
@@ -206,15 +214,16 @@ def first_lap_stops(stints: pd.DataFrame, out_laps: set) -> pd.DataFrame:
     return stints
 
 
-def starting_grid(session: dict, session_name: str = "Race") -> dict[int, int]:
+def starting_grid(session: dict, session_name: str = "Race", *, api_key: str | None = None) -> dict[int, int]:
     """Car number -> grid slot for a race or sprint, from the qualifying session that set it.
 
     OpenF1 keeps the grid per meeting; a sprint weekend has two (Qualifying for the race, Sprint
     Qualifying or the older Sprint Shootout for the sprint). Empty if OpenF1 has none.
     """
     try:
-        rows = pd.DataFrame(get("starting_grid", meeting_key=session["meeting_key"]))
-        names = {s.get("session_key"): s.get("session_name") for s in get("sessions", meeting_key=session["meeting_key"])}
+        rows = pd.DataFrame(get("starting_grid", api_key=api_key, meeting_key=session["meeting_key"]))
+        names = {s.get("session_key"): s.get("session_name")
+                 for s in get("sessions", api_key=api_key, meeting_key=session["meeting_key"])}
     except OpenF1Error:
         return {}
     if rows.empty or "session_key" not in rows:
@@ -290,24 +299,52 @@ def merge_continuing_stints(stints: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def race_parts(year: int, race_date_utc, session_name: str = "Race") -> dict:
+def _live_results_frame(drivers: pd.DataFrame, position: pd.DataFrame, laps: pd.DataFrame,
+                        abbr: dict, team: dict, colour: dict, first: dict, last: dict) -> pd.DataFrame:
+    """Synthesize an in-progress driver classification when `session_result` is not yet published."""
+    nums = drivers["driver_number"].tolist()
+    latest_pos: dict = {}
+    if not position.empty and {"driver_number", "position"}.issubset(position.columns):
+        latest_pos = position.sort_values("date").groupby("driver_number")["position"].last().to_dict()
+    lap_counts = laps.groupby("driver_number")["lap_number"].max().to_dict() if not laps.empty else {}
+    return pd.DataFrame(
+        {
+            "Abbreviation": [abbr.get(n, str(n)) for n in nums],
+            "TeamName": [team.get(n, "") for n in nums],
+            "TeamColor": [colour.get(n) for n in nums],
+            "FirstName": [first.get(n, "") for n in nums],
+            "FullName": [f"{first.get(n, '')} {str(last.get(n, '')).title()}".strip() for n in nums],
+            "LastName": [str(last.get(n, "")).title() for n in nums],
+            "DriverNumber": [str(n) for n in nums],
+            "Position": [float(latest_pos[n]) if n in latest_pos and pd.notna(latest_pos[n]) else np.nan for n in nums],
+            "Status": ["" for _ in nums],
+            "Laps": [float(lap_counts.get(n, 0)) for n in nums],
+            "GapToLeader": [np.nan for _ in nums],
+            "Points": [np.nan for _ in nums],
+        }
+    )
+
+
+def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
+               refresh: bool = False, live: bool = False, api_key: str | None = None) -> dict:
     """Everything `pitwall.data` needs for one race (or sprint), from OpenF1."""
-    session = find_session(year, race_date_utc, session_name)
+    session = find_session(year, race_date_utc, session_name, api_key=api_key)
     sk = session["session_key"]
     t0 = pd.Timestamp(session["date_start"]).tz_convert(None)
+    cache_dynamic = not (refresh or live)
 
-    meeting = (get("meetings", meeting_key=session["meeting_key"]) or [{}])[0]
-    drivers = pd.DataFrame(get("drivers", session_key=sk)).drop_duplicates("driver_number")
-    laps = pd.DataFrame(get("laps", session_key=sk))
+    meeting = (get("meetings", api_key=api_key, meeting_key=session["meeting_key"]) or [{}])[0]
+    drivers = pd.DataFrame(get("drivers", api_key=api_key, session_key=sk)).drop_duplicates("driver_number")
+    laps = pd.DataFrame(get("laps", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
     if laps.empty:
         raise OpenF1Error("OpenF1 has no lap data for this race yet")
-    stints = pd.DataFrame(get("stints", session_key=sk))
-    pits = pd.DataFrame(get("pit", session_key=sk))
-    result = pd.DataFrame(get("session_result", session_key=sk))
-    rc = pd.DataFrame(get("race_control", session_key=sk))
-    weather = pd.DataFrame(get("weather", session_key=sk))
-    radio = pd.DataFrame(get("team_radio", session_key=sk))
-    position = pd.DataFrame(get("position", session_key=sk))
+    stints = pd.DataFrame(get("stints", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    pits = pd.DataFrame(get("pit", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    result = pd.DataFrame(get("session_result", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    rc = pd.DataFrame(get("race_control", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    weather = pd.DataFrame(get("weather", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    radio = pd.DataFrame(get("team_radio", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    position = pd.DataFrame(get("position", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
 
     abbr = dict(zip(drivers["driver_number"], drivers["name_acronym"]))
     team = dict(zip(drivers["driver_number"], drivers["team_name"]))
@@ -390,17 +427,20 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race") -> dict:
         out.loc[merged.index, "Position"] = merged["position"].astype(float)
 
     # ---- results
-    results = pd.DataFrame(
-        {
-            "Abbreviation": result["driver_number"].map(abbr),
-            "TeamName": result["driver_number"].map(team),
-            "TeamColor": result["driver_number"].map(colour),
-            "FirstName": result["driver_number"].map(first),
-            "FullName": [f"{first.get(n, '')} {str(last.get(n, '')).title()}".strip() for n in result["driver_number"]],
-            "LastName": [str(last.get(n, "")).title() for n in result["driver_number"]],
-        }
-    ).join(_classification(result))
-    grid = starting_grid(session, session_name)
+    if result.empty:
+        results = _live_results_frame(drivers, position, laps, abbr, team, colour, first, last)
+    else:
+        results = pd.DataFrame(
+            {
+                "Abbreviation": result["driver_number"].map(abbr),
+                "TeamName": result["driver_number"].map(team),
+                "TeamColor": result["driver_number"].map(colour),
+                "FirstName": result["driver_number"].map(first),
+                "FullName": [f"{first.get(n, '')} {str(last.get(n, '')).title()}".strip() for n in result["driver_number"]],
+                "LastName": [str(last.get(n, "")).title() for n in result["driver_number"]],
+            }
+        ).join(_classification(result))
+    grid = starting_grid(session, session_name, api_key=api_key)
     results["GridPosition"] = pd.to_numeric(results["DriverNumber"], errors="coerce").map(grid)
     results = results.sort_values("Position", na_position="last").reset_index(drop=True)
 

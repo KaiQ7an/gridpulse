@@ -29,6 +29,7 @@ from gridpulse.pitwall import (
     explain,
     home_page,
     learn_page,
+    live,
     onboard_page,
     quali_page,
     replay_navigation,
@@ -320,11 +321,11 @@ def notify(race: RaceData, lap: int) -> None:
 
 def _tower_for(race: RaceData, lap: int) -> pd.DataFrame:
     cache = st.session_state.setdefault("tower_cache", {})
-    key = (id(race.laps), st.session_state.get("race_key"), lap)
+    key = (id(race.laps), st.session_state.get("race_key"), lap, race.is_live)
     if key not in cache:
         if len(cache) >= 4:
             cache.pop(next(iter(cache)))
-        cache[key] = timing_tower(race.laps, lap, race.retired, race.entrants, stops=race.stops)
+        cache[key] = timing_tower(race.laps, lap, race.retired, race.entrants, official=not race.is_live, stops=race.stops)
     return cache[key]
 
 
@@ -346,6 +347,9 @@ def race_view(race: RaceData) -> None:
 
     replay_controls(race.total_laps)
     lap = ss.lap
+    if ss.get("feed_mode") == "Live sim":
+        kind = "S" if race.session_name == "Sprint" else "R"
+        race = live.simulated_live_race(race.year, race.round_number, kind, lap)
     focus = ss.focus
     notify(race, lap)
 
@@ -355,6 +359,8 @@ def race_view(race: RaceData) -> None:
     before_tower = _tower_for(race, lap - 1) if lap > 1 else None
     display_names = explain.names(race)
     context = explain.prepare(race, tower, lap) if ss.view == 'Strategy' else None
+    if race.is_live:
+        ui.live_banner(race, lap, clock=lap_clock(race, lap), simulated=True)
     # Answer the visitor's question before the detailed status and two-column workbench.
     styles.inject('learn.css')
     summary = explain.situation(race, tower, lap)
@@ -502,7 +508,17 @@ def race_page() -> None:
 
     ui.sidebar_brand("Race replay, lap by lap")
     year, round_number, kind = choose_race()
-    st.sidebar.toggle("No spoilers", key="no_spoilers",
+    feed_mode = st.sidebar.segmented_control(
+        "Feed mode",
+        ["Replay", "Live sim"],
+        default="Replay",
+        key="feed_mode",
+        required=True,
+        help="Replay opens the saved race; Live sim rebuilds each lap through the unfinished live-stream pipeline with zero future laps.",
+    )
+    if feed_mode == "Live sim":
+        ss.no_spoilers = True
+    st.sidebar.toggle("No spoilers", key="no_spoilers", disabled=feed_mode == "Live sim",
                       help="Start on lap 1, focus on the starting grid and hide future pit-stop overlays")
     message = "Opening saved race…" if ss.replay_from_snapshot else "Loading race data. New sessions can take up to a minute."
     event = snapshots.race_metadata(year, round_number, kind) or {}

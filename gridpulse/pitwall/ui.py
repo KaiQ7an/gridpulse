@@ -288,6 +288,30 @@ def lap_time(seconds) -> str:
     return f"{int(minutes)}:{rest:06.3f}"
 
 
+def live_banner(race, lap: int, *, clock=None, simulated: bool = True) -> None:
+    """MultiViewer-style pit-wall broadcast bar showing live status and latest race-control headline."""
+    msgs = race.messages[race.messages["Lap"].fillna(0) <= lap]
+    latest = ""
+    if not msgs.empty:
+        valid = msgs.dropna(subset=["Message"])
+        if not valid.empty:
+            last = valid.iloc[-1]
+            rc_lap = f"L{int(last['Lap'])} · " if pd.notna(last.get("Lap")) else ""
+            text = str(last["Message"])
+            latest = f"{rc_lap}{text if len(text) <= 84 else text[:81] + '…'}"
+    badge = "SIMULATED LIVE" if simulated else "LIVE"
+    detail = "Causal stream · no future laps" if simulated else "OpenF1 · 10 s shared feed"
+    clock_text = f"{clock:%H:%M UTC}" if clock is not None else f"Lap {lap}/{race.total_laps}"
+    st.html(
+        '<div class="pl-live-bar" role="status" aria-live="polite">'
+        '<span class="pl-live-badge"><span class="pl-live-dot" aria-hidden="true"></span>'
+        f'{badge}</span>'
+        f'<span class="pl-live-rc">{html.escape(latest or "Race control · green track conditions")}</span>'
+        f'<span class="pl-live-meta">{html.escape(clock_text)} · {html.escape(detail)}</span>'
+        '</div>'
+    )
+
+
 def highlights(items: list[tuple[str, str, str]]) -> None:
     """A short list of standout numbers: label, value and a line of detail."""
     rows = "".join(f'<div class="pl-hl"><div class="k">{html.escape(k)}</div><div class="v">{html.escape(v)}</div>'

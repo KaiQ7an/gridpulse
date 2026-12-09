@@ -71,6 +71,8 @@ class RaceData:
     rain_mm: pd.Series | None  # hourly rainfall at the circuit (Open-Meteo estimate), indexed by UTC hour
     coverage: float | None  # share of the race's laps the timing data has
     start_utc: pd.Timestamp | None  # scheduled race start, for turning laps into clock time
+    is_live: bool = False
+    live_lap: int | None = None
 
     def clean_through(self, lap: int) -> pd.DataFrame:
         """Clean only the known laps: later fastest laps must not change today's outlier cut."""
@@ -234,20 +236,31 @@ def _pit_loss_ref(year: int, parts: dict) -> dict | None:
     return openf1.circuit_pit_loss(parts["circuit_key"], year) if parts.get("circuit_key") else None
 
 
-def build_race(year: int, round_number: int, parts: dict) -> RaceData:
-    results = parts["results"].sort_values("Position")
-    total_laps = race_distance(parts["total_laps"], results, parts["laps"])
-    laps = trim_to_classified_laps(parts["laps"], results)
-    laps = classify_finish(complete_final_laps(laps, results, total_laps), results, total_laps)
-    clean = add_fuel_corrected_time(clean_race_laps(laps), total_laps)
-
+def _team_colors(results: pd.DataFrame) -> dict[str, str]:
     colors = {}
     for _, row in results.iterrows():
         color = row.get("TeamColor")
         colors[row["Abbreviation"]] = f"#{color}" if isinstance(color, str) and len(color) == 6 else FALLBACK_TEAM_COLOR
+    return colors
 
+
+def _assemble_race(
+    year: int,
+    round_number: int,
+    parts: dict,
+    *,
+    results: pd.DataFrame,
+    total_laps: int,
+    laps: pd.DataFrame,
+    retired: set[str],
+    gaps: pd.DataFrame,
+    coverage: float | None,
+    finish_order: list[str],
+    is_live: bool = False,
+    live_lap: int | None = None,
+) -> RaceData:
+    clean = add_fuel_corrected_time(clean_race_laps(laps), total_laps)
     stops = pit_stops(laps, parts.get("stationary"))
-    retired = retired_drivers(results)
     started = results[~non_starters(results)]  # a car that never took the start isn't in the running order
     entrants = pd.DataFrame({"Driver": started["Abbreviation"], "Team": started["TeamName"]}).dropna(subset=["Driver"])
     return RaceData(
@@ -265,7 +278,7 @@ def build_race(year: int, round_number: int, parts: dict) -> RaceData:
         results=results,
         messages=parts["messages"],
         weather=parts["weather"],
-        gaps=official_finish_gaps(gap_to_leader(laps), laps, total_laps),
+        gaps=gaps,
         lead_times=leader_times(laps),
         stops=stops,
         battles=pit_battles(laps, stops),
@@ -274,18 +287,128 @@ def build_race(year: int, round_number: int, parts: dict) -> RaceData:
         radio=parts["radio"],
         events=race_events(laps, retired, total_laps, entrants, stops),
         lap_status=lap_status(laps),
-        team_colors=colors,
+        team_colors=_team_colors(results),
         first_names=dict(zip(results["Abbreviation"], results["FirstName"])) if "FirstName" in results else {},
         full_names=dict(zip(results["Abbreviation"], results["FullName"])) if "FullName" in results else {},
         last_names=dict(zip(results["Abbreviation"], results["LastName"])) if "LastName" in results else {},
-        finish_order=results["Abbreviation"].tolist(),
+        finish_order=finish_order,
         retired=retired,
         entrants=entrants,
         track=parts["track"] if "track" in parts else _track(year, parts),
         rain_mm=parts["rain_mm"] if "rain_mm" in parts else weather.hourly_rain(parts["location"], parts.get("race_utc")),
-        coverage=lap_coverage(laps, results),
+        coverage=coverage,
         start_utc=pd.Timestamp(parts["race_utc"]) if parts.get("race_utc") is not None else None,
+        is_live=is_live,
+        live_lap=live_lap,
     )
+
+
+def build_race(year: int, round_number: int, parts: dict) -> RaceData:
+    results = parts["results"].sort_values("Position")
+    total_laps = race_distance(parts["total_laps"], results, parts["laps"])
+    laps = trim_to_classified_laps(parts["laps"], results)
+    laps = classify_finish(complete_final_laps(laps, results, total_laps), results, total_laps)
+    return _assemble_race(
+        year,
+        round_number,
+        parts,
+        results=results,
+        total_laps=total_laps,
+        laps=laps,
+        retired=retired_drivers(results),
+        gaps=official_finish_gaps(gap_to_leader(laps), laps, total_laps),
+        coverage=lap_coverage(laps, results),
+        finish_order=results["Abbreviation"].tolist(),
+    )
+
+
+_LIVE_RETIRED_PATTERN = (
+    r"retir|dnf|accident|collision|crash|engine|gearbox|hydraulic|electrical|"
+    r"brake|suspension|puncture|damage|spun|mechanical|power unit|withdr|dns|disqualif|dsq"
+)
+
+
+def _live_retired(results: pd.DataFrame) -> set[str]:
+    """In an unfinished race, empty status means running — only explicit DNFs/DNS/DSQs are out."""
+    status = results.get("Status", pd.Series("", index=results.index)).fillna("").astype(str).str.lower()
+    out = status.str.contains(_LIVE_RETIRED_PATTERN, regex=True)
+    if "ClassifiedPosition" in results:
+        out |= results["ClassifiedPosition"].astype(str).isin(["R", "D", "W"])
+    return set(results.loc[out, "Abbreviation"])
+
+
+def build_live_race(
+    year: int,
+    round_number: int,
+    parts: dict,
+    *,
+    scheduled_laps: int | None = None,
+    completed_lap: int | None = None,
+) -> RaceData:
+    """Build an in-progress race without final classifications, official gaps or future laps."""
+    raw_laps = parts["laps"]
+    max_lap = int(raw_laps["LapNumber"].max()) if not raw_laps.empty else 1
+    current_lap = min(max_lap, int(completed_lap)) if completed_lap is not None else max_lap
+    laps = raw_laps[raw_laps["LapNumber"] <= current_lap].copy()
+    total_laps = max(int(scheduled_laps or parts.get("total_laps") or current_lap), current_lap)
+    results = parts["results"].copy()
+    if "Position" in results:
+        results = results.sort_values("Position", na_position="last")
+    return _assemble_race(
+        year,
+        round_number,
+        parts,
+        results=results,
+        total_laps=total_laps,
+        laps=laps,
+        retired=_live_retired(results),
+        gaps=gap_to_leader(laps),
+        coverage=None,
+        finish_order=[],
+        is_live=True,
+        live_lap=current_lap,
+    )
+
+
+def live_slice(parts: dict, lap: int) -> dict:
+    """Slice full race `parts` to an authentic in-progress payload through `lap` with no future results."""
+    laps = parts["laps"]
+    shown_laps = laps[laps["LapNumber"] <= lap].copy()
+    cutoff = shown_laps["Time"].max() if "Time" in shown_laps and shown_laps["Time"].notna().any() else None
+
+    results = parts["results"].copy()
+    dns = non_starters(results)
+    results["Status"] = ""
+    results.loc[dns, "Status"] = "DNS"
+    for col in ("Position", "Points", "Laps", "GapToLeader", "Time", "ClassifiedPosition"):
+        if col in results:
+            results[col] = None if col == "ClassifiedPosition" else pd.NA
+
+    messages = parts["messages"]
+    if not messages.empty and "Lap" in messages:
+        messages = messages[messages["Lap"].fillna(0) <= lap].copy()
+
+    radio = parts["radio"]
+    if not radio.empty and "Lap" in radio:
+        radio = radio[radio["Lap"].notna() & (radio["Lap"] <= lap)].copy()
+
+    weather_df = parts["weather"]
+    if cutoff is not None and not weather_df.empty and "Time" in weather_df:
+        weather_df = weather_df[weather_df["Time"] <= cutoff].copy()
+
+    stationary = parts.get("stationary")
+    if stationary is not None and not stationary.empty and "Lap" in stationary:
+        stationary = stationary[stationary["Lap"] < lap].copy()
+
+    return {
+        **parts,
+        "laps": shown_laps,
+        "results": results,
+        "messages": messages,
+        "radio": radio,
+        "weather": weather_df,
+        "stationary": stationary,
+    }
 
 
 def race_distance(scheduled: int, results: pd.DataFrame, laps: pd.DataFrame) -> int:

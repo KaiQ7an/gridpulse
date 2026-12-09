@@ -74,9 +74,11 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 
 ## 7. `pitwall` live mode
 
-- [ ] Live mode on top of the same data layer as replay. F1's live-timing feed now needs an
-      F1 TV subscription login (FastF1's `SignalRClient`); OpenF1 offers real-time data on a paid plan
-- [ ] Live tyre-degradation estimate and pit-window projection
+- [x] Incremental live-stream foundation: uncached OpenF1 bearer-token polling (`OPENF1_API_KEY`),
+      shared 10-second server TTL cache, unfinished-race `build_live_race` pipeline, and
+      `Live sim` causal replay mode with MultiViewer-style race-control ticker
+- [ ] Real-time live event integration during an active 2027 Grand Prix weekend (requires an
+      F1 TV subscription login for FastF1's `SignalRClient` or a paid OpenF1 real-time API plan)
 - [x] Public deployment on Streamlit Community Cloud (https://gridpulse-racing.streamlit.app/)
 
 ## 8. Multi-series: DTM (first release)

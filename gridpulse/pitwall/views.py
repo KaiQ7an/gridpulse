@@ -88,8 +88,26 @@ def radio_view(race: RaceData, lap: int, focus: list[str]) -> None:
 
 def messages_view(race: RaceData, lap: int) -> None:
     msgs = race.messages[race.messages["Lap"].fillna(0) <= lap]
-    if not st.toggle("Show blue flags", value=False, key="blue_flags"):
+    with st.container(horizontal=True, vertical_alignment="center", gap="small"):
+        kind = st.pills(
+            "Race control filter",
+            ["All", "Flags", "SC / VSC", "Track limits", "Investigations"],
+            default="All",
+            key="rc_filter",
+            label_visibility="collapsed",
+        ) or "All"
+        blue = st.toggle("Show blue flags", value=False, key="blue_flags")
+    if not blue:
         msgs = msgs[msgs["Flag"] != "BLUE"]
+    text = msgs["Message"].fillna("").astype(str).str.upper()
+    if kind == "Flags":
+        msgs = msgs[msgs["Flag"].notna() | msgs["Category"].fillna("").eq("Flag")]
+    elif kind == "SC / VSC":
+        msgs = msgs[msgs["Category"].fillna("").eq("SafetyCar") | text.str.contains("SAFETY CAR|VSC", regex=True)]
+    elif kind == "Track limits":
+        msgs = msgs[text.str.contains("TRACK LIMITS|DELETED", regex=True)]
+    elif kind == "Investigations":
+        msgs = msgs[text.str.contains("NOTED|INVESTIGAT|PENALTY|INCIDENT|STEWARD", regex=True)]
     msgs = msgs.sort_values("Time", ascending=False)[["Lap", "Category", "Flag", "Message"]]
     st.dataframe(msgs, hide_index=True, width="stretch", height=460,
                  column_config={"Lap": st.column_config.NumberColumn(width=50),
