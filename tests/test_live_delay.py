@@ -93,7 +93,7 @@ def test_live_slider_buffers_then_renders_only_delayed_lap(monkeypatch):
                "scheduled_laps": 70}
     monkeypatch.setattr(live, "active_live_session", lambda now=None: session)
     monkeypatch.setattr(live, "utc_now", lambda: current["now"])
-    monkeypatch.setattr(live, "poll_openf1_live", lambda *args, **kwargs: current["race"])
+    monkeypatch.setattr(live, "latest_live_race", lambda *args, **kwargs: current["race"])
     at = AppTest.from_file(str(Path(app.__file__)), default_timeout=90)
     at.query_params.update(year="2025", round="14", view="Gaps", mode="replay")
     at.run()
@@ -123,7 +123,7 @@ def test_fragment_never_falls_back_to_fresh_page_input_when_live_fails(monkeypat
     def failed_poll(*args, **kwargs):
         raise RuntimeError("sensitive provider details")
 
-    monkeypatch.setattr(live, "poll_openf1_live", failed_poll)
+    monkeypatch.setattr(live, "latest_live_race", failed_poll)
 
     def fragment(race):
         import streamlit as st

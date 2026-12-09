@@ -16,6 +16,34 @@ SECTOR_LINE = "rgba(150,150,150,0.65)"
 MUTED = "rgba(140,140,140,1)"
 
 
+def raw_telemetry_figure(data: OnboardData) -> go.Figure:
+    """Controls by each lap's elapsed time; gaps are never connected or spatially aligned."""
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04)
+    for lap, label, color in zip((data.ref, data.other), data.labels, data.colors):
+        tel = lap.telemetry.drop_duplicates("Time", keep="last").sort_values("Time")
+        seconds = tel.Time.dt.total_seconds().to_numpy()
+        for row, channel in enumerate(("Speed", "Throttle", "Brake", "nGear"), 1):
+            xs, ys = [], []
+            if channel not in tel:
+                continue
+            for i, (x, y) in enumerate(zip(seconds, tel[channel])):
+                if i and x - seconds[i - 1] > 1:
+                    xs.append(None)
+                    ys.append(None)
+                xs.append(x)
+                ys.append(float(y) if pd.notna(y) else None)
+            fig.add_scatter(x=xs, y=ys, name=label, legendgroup=label, showlegend=row == 1,
+                            mode="lines", connectgaps=False, line=dict(color=color, width=2.3,
+                            shape="hv" if channel in ("Brake", "nGear") else "linear"), row=row, col=1)
+            fig.update_yaxes(title_text={"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake", "nGear": "Gear"}[channel],
+                             row=row, col=1)
+    fig.update_xaxes(title_text="Elapsed lap time (s) · no position alignment", row=4, col=1)
+    fig.update_layout(height=650, hovermode="x unified", margin=dict(l=10, r=10, t=35, b=10),
+                      legend=dict(orientation="h"))
+    plotstyle.apply(fig)
+    return fig
+
+
 def _rgba(hex_color: str, alpha: float) -> str:
     h = hex_color.lstrip("#")
     r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))

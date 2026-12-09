@@ -350,13 +350,30 @@ pit-stop overlays are hidden in that mode. Lap, leader, track status and fastest
 two-row status strip with sector bests and weather. The timing-tower driver names open their season.
 With two focus drivers selected, **Compare these drivers** opens Onboard at the same event and session.
 
-When an active session is detected and `OPENF1_API_KEY` is configured, **Live** offers a
-**Broadcast display delay (s)** slider from 0 to 60. Timing, messages, radio and strategy all
-read the same delayed snapshot. The buffer keeps approximately two minutes of polled history
-per session within a hard count limit. Until enough history exists, race panels are hidden.
-The delay is added after server receipt; upstream latency and the 10-second poll cadence also
-apply, so align it manually with your broadcast. This is process-local buffering, not yet an
-independent ingestion worker. Active-weekend validation remains outstanding.
+**Live** reads versioned SQLite snapshots published by a separate collector; page refreshes do not
+download timing data. Start one collector in a separate terminal on the same macOS/Linux host.
+Set `OPENF1_API_KEY` in that process's environment, and set the variables below to a confirmed
+session's year, round, UTC start and scheduled laps (omit `--laps` if the distance is unknown):
+
+```bash
+.venv/bin/python -m gridpulse collect-live \
+  --year "$RACE_YEAR" --round "$RACE_ROUND" --session R \
+  --start "$RACE_START_UTC" --laps "$CONFIRMED_LAPS"
+```
+
+The default database is `cache/live.sqlite3`; `GRIDPULSE_LIVE_DB` selects another path shared by
+the collector and web process. A file lock prevents duplicate collectors for the same session/store.
+SQLite WAL provides atomic reads; snapshots use JSON and Parquet, not executable object serialization.
+The collector prints collection duration and snapshot bytes. The frontend needs no API token when
+fresh worker metadata exists. Run `collect-live --help` for `--once` and polling interval options.
+
+The **Broadcast display delay (s)** slider adds 0–60 seconds after receipt. Timing, messages, radio
+and strategy use the same stored snapshot, including when a visitor opens the page after collection
+began. Up to 32 snapshots are retained within five minutes; missing history shows a buffering state.
+Collection runs no faster than once per 10 seconds after the preceding collection finishes. A slow
+provider can increase that interval; snapshot age and a stale-data warning expose this. Source latency
+is additional. The collector still downloads full dynamic endpoint histories; incremental fetching,
+cross-host storage and active-weekend/load validation remain outstanding.
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -387,6 +404,12 @@ See [OpenF1's field list](https://openf1.org/docs/#car-data) and the dated
 No single numerical power/recharge limit is assumed across the entire 2026 season.
 
 The command below generates the existing telemetry report; the energy panel is in the web Onboard page.
+
+If a lap has sampling gaps or unmatched positions, web Onboard keeps available controls on an elapsed-time
+chart with gaps left disconnected. GPS delta, mini-sector winners and corner-point comparisons are
+withheld for that selection. OpenF1 car/location matches must be within 0.5 s; adjacent duplicate car
+timestamps are deduplicated and control gaps over 1 s are reported. These are quality thresholds,
+not a guarantee of metre-level position accuracy. The CLI spatial report stops with an explanation.
 
 ```bash
 .venv/bin/python -m gridpulse onboard --year 2025 --event Hungary --session Q --drivers LEC HAM --open

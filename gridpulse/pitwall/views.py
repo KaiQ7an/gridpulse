@@ -71,7 +71,7 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
         width="stretch",
         key="chart_stints",
     )
-    ui.label("Degradation so far")
+    ui.label("Stint pace trend")
     clean = race.clean_through(lap)
     clean = clean[clean["Driver"].isin(focus)]
     deg = stint_degradation(clean)
@@ -84,7 +84,8 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
         else:
             ui.note("No measured dry-tyre stint yet. The typical slick-tyre reference does not model wet tyres.")
     else:
-        ui.note("Fuel-corrected seconds lost per lap of tyre age, focus drivers.")
+        ui.note("Fuel-corrected pace slope for the focus drivers. Track evolution, traffic and energy strategy "
+                "can affect this trend; it is not an isolated measurement of physical tyre wear.")
         st.plotly_chart(charts.readable(charts.degradation_chart(deg), race.full_names), width="stretch", key="chart_deg")
 
 
@@ -383,11 +384,15 @@ def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[s
     else:
         verdict = (f"Stop L{lap + int(best['LapsMore'])} for {best['Compound'].lower()}s. "
                    f"Window L{lap + best['From']}–{lap + best['To']}; stopping next lap costs +{first:.1f} s.")
-    evidence = "fitted from this race" if compound in model.deg_measured else "based mainly on typical wear"
+    share = model.wear_information.get(compound, 0)
+    evidence = "data-supported fit" if compound in model.deg_measured and share >= 0.5 else "prior-led fit"
     ui.insight(f"{explain.name(race, driver)} · {'Typical-tyre scenario' if model.prior_only else 'Model estimate'}: {verdict}")
     ui.note(f"{compound.title()} · age {age:.0f} laps · wear {model.deg[compound]:.2f} s/lap ({evidence}) · "
             f"{sum(model.sample_counts.values())} clean laps across the field. "
             "One final stop on fresh tyres; the window is within 1 s of the best plan, not a confidence interval.")
+    if share < 0.5:
+        st.caption("Wear is weakly identified separately from driver pace, compound and race trend. "
+                   "Enough clean laps do not establish independently measured tyre wear; this scenario remains prior-led.")
 
     comparison = []
     for k, label in ((1, "Stop next lap"), (4, "Stop three laps later")):
@@ -423,8 +428,9 @@ def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[s
 
     with st.expander("How the model works"):
         ui.note("With no clean dry laps, typical compound pace and wear provide a baseline. "
-                "It updates as observations arrive; wear is marked as measured after five clean laps "
-                "in a stint, which may take longer than five race laps. No future race laps are used.")
+                "It updates as observations arrive; five clean laps in a stint qualify the sample, but "
+                "wear remains prior-led unless its conditional design information exceeds the wear prior. "
+                "This diagnostic is not a confidence probability. No future race laps are used.")
         ui.note("Each clean lap so far is fitted as driver pace + compound offset + wear x tyre age + a trend for "
                 "fuel and track that is the same for everyone. Each plan is one more stop then the new set to the "
                 "flag, with the pit loss above. The window does not optimize traffic, rival stops, "
@@ -441,7 +447,8 @@ def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[s
                     lap_coefficients(model, None, c, 1) - lap_coefficients(model, None, c, 0))) is not None else '–'
                 for c in DRY],
             "Pace evidence": ["race fit" if c in model.measured else "typical figures" for c in DRY],
-            "Wear evidence": ["race fit" if c in model.deg_measured else "typical figures" for c in DRY],
+            "Wear evidence": ["data-supported fit" if c in model.deg_measured and model.wear_information.get(c, 0) >= 0.5
+                              else "prior-led" for c in DRY],
             "Clean laps": [model.sample_counts.get(c, 0) for c in DRY],
         }), hide_index=True, width="stretch")
         ui.note(f"Fuel and track: {model.trend:+.3f} s a lap, every car.")

@@ -656,8 +656,15 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
         raise OpenF1Error("OpenF1 has no car telemetry for this lap")
     car["t"] = _utc(car["date"])
     loc["t"] = _utc(loc["date"])
-    tel = pd.merge_asof(car.sort_values("t"), loc[["t", "x", "y"]].sort_values("t"), on="t", direction="nearest")
+    car = car.drop_duplicates("t", keep="last")
+    loc = loc.drop_duplicates("t", keep="last")
+    loc = loc.rename(columns={"t": "position_time"})
+    tel = pd.merge_asof(car.sort_values("t"), loc[["position_time", "x", "y"]].sort_values("position_time"),
+                        left_on="t", right_on="position_time", direction="nearest",
+                        tolerance=pd.Timedelta(seconds=0.5))
     tel = tel[(tel["t"] >= t0) & (tel["t"] <= t0 + pd.Timedelta(seconds=duration_s))]
+    if len(tel) < 2:
+        raise OpenF1Error("OpenF1 has fewer than two telemetry samples inside this lap")
     secs = (tel["t"] - t0).dt.total_seconds().to_numpy()
     speed_ms = tel["speed"].to_numpy(dtype=float) / 3.6
     dist = np.concatenate([[0.0], np.cumsum(np.diff(secs) * (speed_ms[1:] + speed_ms[:-1]) / 2)])
@@ -667,11 +674,12 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
             "Distance": dist,
             "Speed": tel["speed"].astype(float).to_numpy(),
             "Throttle": tel["throttle"].astype(float).to_numpy(),
-            "Brake": (tel["brake"].fillna(0) > 0).to_numpy(),
+            "Brake": pd.array([bool(value > 0) if pd.notna(value) else pd.NA for value in tel["brake"]], dtype="boolean"),
             "nGear": tel["n_gear"].astype(float).to_numpy(),
             "DRS": tel["drs"].to_numpy(),
             "X": tel["x"].astype(float).to_numpy(),
             "Y": tel["y"].astype(float).to_numpy(),
+            "PositionOffsetS": (tel["t"] - tel["position_time"]).dt.total_seconds().abs().to_numpy(),
         }
     )
 

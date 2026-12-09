@@ -102,7 +102,7 @@ def test_raw_openf1_live_contract_renders_strategy_and_radio(monkeypatch, raw_pa
     live._live_buffer.clear()
     monkeypatch.setattr(app, "cached_race", lambda *args: race)
     monkeypatch.setattr(live, "active_live_session", lambda now=None: session)
-    monkeypatch.setattr(live, "poll_openf1_live", lambda *args: race)
+    monkeypatch.setattr(live, "latest_live_race", lambda *args: race)
     page = AppTest.from_file(str(app.__file__), default_timeout=60)
     page.query_params.update(year="2026", round="1", view="Strategy", mode="replay")
     page.run()

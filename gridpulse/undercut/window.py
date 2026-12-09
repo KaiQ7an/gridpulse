@@ -45,6 +45,7 @@ class TyreModel:
     covariance: tuple[tuple[float, ...], ...] | None = None
     noise_sd: float = LAP_NOISE_SD
     bounded_wear: bool = False
+    wear_information: dict[str, float] = field(default_factory=dict)
 
     @property
     def field_base(self) -> float:
@@ -100,6 +101,16 @@ def fit_tyre_model(clean: pd.DataFrame, *, allow_prior: bool = False) -> TyreMod
     deg = {c: float(np.clip(theta[n + 2 + j], 0.0, 0.4)) for j, c in enumerate(DRY)}
     counts = dry["Compound"].value_counts()
     stint_laps = dry.groupby(["Driver", "Stint"])["Compound"].agg(["first", "size"])
+    observed = _design(dry, drivers)
+    information = {}
+    for j, compound in enumerate(DRY):
+        column = n + 2 + j
+        nuisance = np.delete(observed, column, axis=1)
+        signal = observed[:, column]
+        residual = signal - nuisance @ np.linalg.lstsq(nuisance, signal, rcond=None)[0]
+        precision = float(residual @ residual) / noise_sd ** 2
+        # Conditional design information relative to the wear prior; not a confidence probability.
+        information[compound] = precision / (precision + 1 / PRIOR_SD["deg"] ** 2)
     return TyreModel(
         base={d: float(theta[i]) for i, d in enumerate(drivers)},
         offset=offset,
@@ -113,6 +124,7 @@ def fit_tyre_model(clean: pd.DataFrame, *, allow_prior: bool = False) -> TyreMod
         covariance=tuple(map(tuple, information_inverse * noise_sd ** 2)),
         noise_sd=noise_sd,
         bounded_wear=any(not 0 <= theta[n + 2 + j] <= 0.4 for j in range(3)),
+        wear_information=information,
     )
 
 

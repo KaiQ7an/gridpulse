@@ -68,7 +68,8 @@ def undercut_radar(model: TyreModel | None, tower: pd.DataFrame, *, status: str,
         low, high = (margin - MODEL_Z * sd, margin + MODEL_Z * sd) if sd is not None else (np.nan, np.nan)
         a_count, b_count = (model.driver_samples.get(d, 0) for d in (ahead.Driver, chaser.Driver))
         relevant = {ahead.Compound, chaser.Compound, compound}
-        prior_led = not relevant <= (model.measured & model.deg_measured)
+        prior_led = (not relevant <= (model.measured & model.deg_measured)
+                     or any(model.wear_information.get(c, 0) < 0.5 for c in relevant))
         if min(a_count, b_count) < MIN_STINT_LAPS:
             label = 'Learning'
         elif sd is None:

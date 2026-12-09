@@ -10,6 +10,7 @@ from fastf1.exceptions import DataNotLoadedError
 from gridpulse import snapshots
 from gridpulse.deploy import hosted
 from gridpulse.onboard.compare import corner_distances
+from gridpulse.onboard.quality import comparison_issues
 from gridpulse.session import TimingUnavailable, enable_cache, load_session, refused_recently, remember_refusal
 from gridpulse.sources import openf1
 from gridpulse.style import FALLBACK_TEAM_COLOR
@@ -258,7 +259,10 @@ class OpenF1Weekend:
                 other_lap: int | None = None) -> OnboardData:
         ref_lap, other_lap = self.lap(ref, ref_lap), self.lap(other, other_lap)
         corners, rotation = openf1.circuit_info(self.session["circuit_key"], self.year)
-        corners["Distance"] = corner_distances(corners, ref_lap.telemetry)
+        if comparison_issues(ref_lap.telemetry) or comparison_issues(other_lap.telemetry):
+            corners = corners.iloc[:0].assign(Distance=pd.Series(dtype=float))
+        else:
+            corners["Distance"] = corner_distances(corners, ref_lap.telemetry)
         return OnboardData(name=self.name, session_name=self.session_name, ref=ref_lap, other=other_lap,
                            corners=corners.sort_values("Distance").reset_index(drop=True), rotation=rotation,
                            source=self.source)

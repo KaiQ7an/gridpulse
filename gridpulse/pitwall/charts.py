@@ -239,7 +239,7 @@ def degradation_chart(deg: pd.DataFrame) -> go.Figure:
     # Room either side for the value labels, which sit outside the bars.
     lo, hi = min(float(deg["DegPerLap"].min()), 0.0), max(float(deg["DegPerLap"].max()), 0.0)
     pad = max(hi - lo, 0.02) * 0.22
-    fig.update_xaxes(title="Seconds lost per lap of tyre age (fuel-corrected)", zeroline=True,
+    fig.update_xaxes(title="Stint pace slope (s/lap of tyre age, fuel-corrected)", zeroline=True,
                      zerolinecolor=plotstyle.AXIS, range=[lo - (pad if lo < 0 else 0), hi + pad])
     return fig
 

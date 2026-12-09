@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from gridpulse.drivers.profiles import profile as driver_profile
-from gridpulse.onboard.charts import corner_gains, telemetry_figure, track_map
+from gridpulse.onboard.charts import corner_gains, raw_telemetry_figure, telemetry_figure, track_map
 from gridpulse.onboard.compare import align, corner_speeds, minisectors, sector_distances, summarise
 from gridpulse.onboard.data import (
     SESSION_NAMES,
@@ -14,6 +14,7 @@ from gridpulse.onboard.data import (
     load_weekend,
     teammate_of,
 )
+from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall import charts, driver_picker, energy_view, event_names, explain, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
 from gridpulse.pitwall.navigation import integer, select_season
@@ -195,6 +196,20 @@ def render() -> None:
                                   else driver_profile('f1', row.Driver).get('name') or row.Driver)
                      for _, row in drivers.iterrows()}
     a, b = (explain.expand_codes(label, display_names) for label in data.labels)
+
+    issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
+              for issue in comparison_issues(lap.telemetry)]
+    if issues:
+        ui.header(data.name, f"{a} vs {b}", "Available telemetry · elapsed-time comparison")
+        st.warning("Telemetry has gaps or uncertain positions. Showing available controls by elapsed lap time; "
+                   "GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
+        with st.expander("Data quality details"):
+            for issue in issues:
+                st.caption(issue)
+        st.plotly_chart(charts.readable(raw_telemetry_figure(data), display_names), width="stretch", key="ob_tel_raw")
+        if year == 2026:
+            energy_view.render(data, (a, b))
+        return
 
     aligned = align(data.ref.telemetry, data.other.telemetry)
     sectors = minisectors(aligned)

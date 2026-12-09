@@ -1,6 +1,7 @@
 """Live timing pipeline: shared OpenF1 TTL polling and causal simulated live streams."""
 
 import os
+import sqlite3
 from collections import deque
 from copy import deepcopy
 from threading import Lock
@@ -9,15 +10,19 @@ import pandas as pd
 import streamlit as st
 
 from gridpulse import snapshots
+from gridpulse.live_store import SnapshotStore, session_key
 from gridpulse.pitwall.data import (
-    SESSIONS,
     RaceData,
     build_live_race,
     fetch_race_parts,
     live_slice,
     with_extras,
 )
-from gridpulse.sources import openf1
+from gridpulse.session import TimingUnavailable
+
+
+class LiveFeedPending(TimingUnavailable):
+    pass
 
 
 def utc_now() -> pd.Timestamp:
@@ -69,6 +74,10 @@ def _live_buffer(year: int, round_number: int, session: str, start: str) -> Live
 
 
 def delayed_live_race(race: RaceData, delay: int, now: pd.Timestamp | None = None) -> RaceData | None:
+    if not 0 <= delay <= 60:
+        raise ValueError("display delay must be between 0 and 60 seconds")
+    if key := getattr(race, "_live_store_key", None):
+        return SnapshotStore().read(key, (utc_now() if now is None else now) - pd.Timedelta(seconds=delay))
     buffer = _live_buffer(race.year, race.round_number, race.session_name, str(race.start_utc))
     return buffer.select(race, delay, utc_now() if now is None else now)
 
@@ -96,11 +105,20 @@ def _schedule(year: int) -> pd.DataFrame:
 
 def active_live_session(now: pd.Timestamp | None = None) -> dict | None:
     """Return the active F1 race/sprint metadata when `OPENF1_API_KEY` is configured and a session is live."""
-    if snapshots.offline() or not openf1_api_key():
+    if snapshots.offline():
         return None
     current = pd.Timestamp.now(tz="UTC") if now is None else pd.Timestamp(now)
     if current.tzinfo is None:
         current = current.tz_localize("UTC")
+    current = current.tz_convert("UTC")
+    try:
+        stored = SnapshotStore().active(current)
+    except (sqlite3.Error, ValueError):
+        stored = None
+    if stored:
+        return stored
+    if not openf1_api_key():
+        return None
     try:
         schedule = _schedule(int(current.year))
     except Exception:
@@ -148,26 +166,17 @@ def simulated_live_race(year: int, round_number: int, kind: str, lap: int) -> Ra
     )
 
 
-@st.cache_data(ttl=10, show_spinner=False)
-def poll_openf1_live(
+def latest_live_race(
     year: int,
     round_number: int,
     kind: str,
     race_utc_iso: str,
     scheduled_laps: int | None,
-    api_key: str,
 ) -> RaceData:
-    """Shared server-side poll of an active OpenF1 session (at most once per 10 seconds across visitors)."""
-    parts = openf1.race_parts(
-        year,
-        pd.Timestamp(race_utc_iso),
-        SESSIONS[kind],
-        refresh=True,
-        live=True,
-        api_key=api_key,
-    )
-    parts["session_name"] = SESSIONS[kind]
-    parts["race_utc"] = pd.Timestamp(race_utc_iso)
-    race = build_live_race(year, round_number, parts, scheduled_laps=scheduled_laps)
-    race.live_observed_at = utc_now()
+    """Read a worker-published snapshot; this function never requests timing data."""
+    key = session_key(year, round_number, kind, race_utc_iso)
+    race = SnapshotStore().read(key, utc_now())
+    if race is None:
+        raise LiveFeedPending("Live collector has not published a snapshot yet. Replay and Live sim are available.")
+    race._live_store_key = key
     return race

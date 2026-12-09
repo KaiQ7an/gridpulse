@@ -362,8 +362,7 @@ def race_view(race: RaceData) -> None:
     live_feed = ss.get("feed_mode") == "Live"
     if live_feed:
         active = live.active_live_session()
-        token = live.openf1_api_key()
-        if not active or not token:
+        if not active:
             st.warning("Live feed unavailable. Choose Replay or Live sim to continue.")
             return
         expected = (race.year, race.round_number, "S" if race.session_name == "Sprint" else "R")
@@ -371,9 +370,9 @@ def race_view(race: RaceData) -> None:
             st.info("The active session changed. Refresh the page to open its live feed.")
             return
         try:
-            fresh = compatible_race(live.poll_openf1_live(
+            fresh = compatible_race(live.latest_live_race(
                 active["year"], active["round"], active["kind"],
-                active["race_utc_iso"], active["scheduled_laps"], token,
+                active["race_utc_iso"], active["scheduled_laps"],
             ))
         except Exception:
             st.warning("Could not refresh the live feed. Waiting for the next poll.")
@@ -389,6 +388,9 @@ def race_view(race: RaceData) -> None:
             return
         ss.lap = race.live_lap
         age = max(0, (live.utc_now() - race.live_observed_at).total_seconds())
+        if age > max(30, delay + 20):
+            st.warning(f"Live data is stale: this snapshot was received {age:.0f} s ago. "
+                       "The collector may be delayed or disconnected; the display delay does not imply freshness.")
         st.caption(f"Display delay: {delay} s · snapshot age: {age:.0f} s, plus upstream latency. "
                    "All race panels use this snapshot. Adjust the delay to match your broadcast.")
     replay_controls(race.total_laps, live_feed=live_feed)
@@ -587,13 +589,16 @@ def race_page() -> None:
     name = event_names.title(year, event.get('event_name', f'Round {round_number}'), event.get('location', ''))
     with ui.loading(f"Opening {year} {name}", "Preparing timing, tyres and strategy. " + message), st.spinner(message):
         try:
-            if feed_mode == "Live" and active_live and (token := live.openf1_api_key()):
-                race = live.poll_openf1_live(
+            if feed_mode == "Live" and active_live:
+                race = live.latest_live_race(
                     active_live["year"], active_live["round"], active_live["kind"],
-                    active_live["race_utc_iso"], active_live["scheduled_laps"], token,
+                    active_live["race_utc_iso"], active_live["scheduled_laps"],
                 )
             else:
                 race = cached_race(year, round_number, kind)
+        except live.LiveFeedPending as exc:
+            st.fragment(wait_for_collector, run_every=10.0)(active_live, str(exc))
+            return
         except TimingUnavailable as exc:
             st.warning(str(exc), icon=":material/cloud_off:")
             st.stop()
@@ -640,6 +645,16 @@ def race_page() -> None:
     run_every = 10.0 if feed_mode == "Live" else (interval if ss.playing else None)
     ss.timer = (ss.playing, interval, feed_mode)  # what the fragment's timer is built with
     st.fragment(race_view, run_every=run_every)(race)
+
+
+def wait_for_collector(active: dict, message: str) -> None:
+    try:
+        live.latest_live_race(active["year"], active["round"], active["kind"],
+                              active["race_utc_iso"], active["scheduled_laps"])
+    except live.LiveFeedPending:
+        st.info(message + " Waiting for the collector; checking again every 10 s.")
+        return
+    st.rerun(scope="app")
 
 
 def main() -> None:

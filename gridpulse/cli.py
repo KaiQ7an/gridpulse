@@ -2,7 +2,7 @@
 
 import argparse
 
-from gridpulse import checks, snapshots
+from gridpulse import checks, collector, snapshots
 from gridpulse.onboard import report as onboard_report
 from gridpulse.pitwall import serve as pitwall_serve
 from gridpulse.radio import report as radio_report
@@ -35,6 +35,10 @@ def main(argv: list[str] | None = None) -> None:
     pitwall = modules.add_parser("pitwall", help="Race-day dashboard in the browser (replay any race)")
     pitwall_serve.add_arguments(pitwall)
     pitwall.set_defaults(run=pitwall_serve.run)
+
+    collect = modules.add_parser("collect-live", help="Collect live timing into shared SQLite snapshots")
+    collector.add_arguments(collect)
+    collect.set_defaults(run=collector.run)
 
     pitwindow = modules.add_parser("pitwindow", help="Backtest the pit window model against the stops teams made")
     pitwindow_backtest.add_arguments(pitwindow)

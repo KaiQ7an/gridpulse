@@ -16,7 +16,8 @@ def model():
     return TyreModel(base={'A': 80., 'B': 80., 'C': 80.}, offset={'SOFT': -.6, 'MEDIUM': 0., 'HARD': .4},
                      deg={'SOFT': .1, 'MEDIUM': .1, 'HARD': .03}, measured=set(DRY), deg_measured=set(DRY),
                      driver_samples={'A': 10, 'B': 10, 'C': 10}, parameter_drivers=('A', 'B', 'C'),
-                     covariance=tuple(map(tuple, np.eye(9) * 1e-8)), noise_sd=.05)
+                     covariance=tuple(map(tuple, np.eye(9) * 1e-8)), noise_sd=.05,
+                     wear_information=dict.fromkeys(DRY, 1.0))
 
 
 @pytest.fixture

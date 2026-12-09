@@ -86,8 +86,9 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
       F1 TV subscription login for FastF1's `SignalRClient` or a paid OpenF1 real-time API plan)
 - [x] Broadcast delay control with a shared timestamped buffer and one display cursor for timing,
       race control, radio, tyres and derived models; show a warm-up state when history is insufficient
-- [ ] Separate ingestion from Streamlit sessions: one collector writes versioned shared snapshots;
-      measure upstream calls, serialization time, memory and concurrent-reader behaviour
+- [x] Separate ingestion from Streamlit sessions: independent CLI collector, versioned JSON/Parquet
+      snapshots in SQLite WAL, one writer per session/store, bounded history and read-only web access
+- [ ] Incremental dynamic endpoint fetching, upstream-request/memory/load benchmarks and cross-host storage
 - [x] Public deployment on Streamlit Community Cloud (https://gridpulse-racing.streamlit.app/)
 
 ## 8. Multi-series: DTM (first release)
@@ -126,8 +127,9 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
    with bounded, process-shared snapshots stamped at receipt. Every race panel uses one delayed
    snapshot; buffering/failed polls/session changes never fall back to fresh timing. Tests cover
    delay changes, message/radio consistency, concurrent readers and producer/reader isolation.
-3. **Shared ingestion:** extract the poller into a worker with immutable snapshot reads and
-   bounded retention. Keep the existing shared TTL cache until a measured replacement is ready.
+3. **Shared ingestion (implemented on one host):** CLI worker publishes immutable versioned SQLite
+   snapshots; the web process reads without timing API requests. Collection duration and payload size
+   are measured. Incremental fetching and load/cross-host validation remain open.
 4. **Model depth:** separate track evolution from tyre age using same-lap observations across
    cars, with identifiability checks and out-of-sample validation. Add live intervals/location
    only after access and timestamp quality are verified.
@@ -154,3 +156,13 @@ See [the 2026-12-09 review](docs/review-2026-12-09.md) for reproduced failures, 
 Local hot reload now detects uncommitted Python edits and migrates old race-cache instances.
 The next reliability priorities are independent collection, telemetry alignment quality and model
 identifiability; adding more dashboard panels does not resolve those gaps.
+
+### Follow-up implementation
+
+- [x] Time-bounded car/location matching, timestamp deduplication, and raw control-trace fallback
+      when gaps/positions prevent spatial comparison; missing brake samples remain unknown
+- [x] Conditional wear-design information versus its prior; sample counts alone no longer give the
+      radar a data-supported edge label. This is a sensitivity diagnostic, not calibrated certainty
+- [x] Independent collection and atomic cross-process reads, with worker-held history for display delay
+- [ ] Validate quality thresholds and the collector on an active weekend; separate track evolution
+      physically and calibrate the statistical intervals out of sample

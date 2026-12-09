@@ -300,7 +300,7 @@ def live_banner(race, lap: int, *, clock=None, simulated: bool = True) -> None:
             text = str(last["Message"])
             latest = f"{rc_lap}{text if len(text) <= 84 else text[:81] + '…'}"
     badge = "SIMULATED LIVE" if simulated else "LIVE"
-    detail = "Causal stream · no future laps" if simulated else "OpenF1 · 10 s shared feed"
+    detail = "Causal stream · no future laps" if simulated else "OpenF1 · shared collector snapshots"
     distance = str(race.total_laps) if race.distance_known else "?"
     clock_text = f"{clock:%H:%M UTC}" if clock is not None else f"Lap {lap}/{distance}"
     st.html(

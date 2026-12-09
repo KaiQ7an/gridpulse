@@ -88,6 +88,13 @@ def test_no_dry_laps_no_model():
     assert fit_tyre_model(wet) is None
 
 
+def test_many_laps_in_one_stint_cannot_identify_wear_separately_from_race_trend():
+    rows = pd.DataFrame(stint("A", "MEDIUM", 1, 30))
+    model = fit_tyre_model(rows)
+    assert "MEDIUM" in model.deg_measured  # sample qualification is not identifiability
+    assert model.wear_information["MEDIUM"] < 0.01
+
+
 def test_zero_sample_prior_requires_opt_in_and_has_no_measured_driver_pace():
     empty = pd.DataFrame(columns=['Driver', 'Stint', 'Compound', 'TyreLife', 'LapNumber', 'LapTime'])
     assert fit_tyre_model(empty) is None

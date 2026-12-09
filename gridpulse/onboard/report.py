@@ -11,6 +11,7 @@ from gridpulse.htmlreport import table, text, write_report
 from gridpulse.onboard.charts import telemetry_figure, track_map
 from gridpulse.onboard.compare import align, corner_speeds, minisectors
 from gridpulse.onboard.data import SESSION_NAMES, OnboardData, load_weekend, teammate_of
+from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall.timing import format_lap_time
 from gridpulse.session import OUTPUT_DIR
 
@@ -60,6 +61,9 @@ def run(args: argparse.Namespace) -> None:
         data = weekend.compare(ref, other)
     except ValueError as exc:
         raise SystemExit(f"{exc}. Pick other drivers with --drivers.") from None
+    if comparison_issues(data.ref.telemetry) or comparison_issues(data.other.telemetry):
+        raise SystemExit("These laps have incomplete telemetry. Open web Onboard to see available control traces; "
+                         "the spatial report is withheld.")
     aligned = align(data.ref.telemetry, data.other.telemetry)
     sectors = minisectors(aligned)
     corners = corner_speeds(data.ref.telemetry, data.other.telemetry, data.corners)

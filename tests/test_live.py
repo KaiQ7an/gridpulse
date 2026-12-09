@@ -103,7 +103,7 @@ def test_real_live_mode_wires_active_openf1_session(monkeypatch):
         "location": "Budapest", "race_utc_iso": "2025-08-03T13:00:00+00:00", "scheduled_laps": 70,
     }
     monkeypatch.setattr(live, "active_live_session", lambda now=None: session)
-    monkeypatch.setattr(live, "poll_openf1_live", lambda *args, **kwargs: live_race)
+    monkeypatch.setattr(live, "latest_live_race", lambda *args, **kwargs: live_race)
 
     at = AppTest.from_file(APP, default_timeout=90)
     at.query_params.update(year="2025", round="14", view="Gaps", mode="replay")
@@ -113,5 +113,5 @@ def test_real_live_mode_wires_active_openf1_session(monkeypatch):
     at.segmented_control(key="feed_mode").set_value("Live").run()
     assert not at.exception
     markup = "".join(h.proto.body for h in at.get("html"))
-    assert "OpenF1 · 10 s shared feed" in markup
+    assert "OpenF1 · shared collector snapshots" in markup
     assert at.slider(key="lap").value == 12
