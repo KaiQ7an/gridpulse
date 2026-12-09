@@ -205,6 +205,102 @@ def catch_text(race: RaceData, tower: pd.DataFrame, model, lap: int, loss: float
     return "Not before flag" if n is None else f"{n} lap{'s' if n != 1 else ''}"
 
 
+def _stay_delta(race: RaceData, tower: pd.DataFrame, model, lap: int, driver: str,
+                compound: str, age: float, used: set[str], window: pd.DataFrame) -> float | None:
+    laps_left = race.total_laps - lap
+    if len(used & set(DRY)) < 2:
+        return None
+    return stay_out_time(model, driver, compound, age, laps_left) - float(window["Total"].min())
+
+
+def _scenario_loss(race: RaceData, stops: pd.DataFrame, lap: int,
+                   base_loss: float | None, base_source: str) -> tuple[str, float | None, str]:
+    """Let visitors test VSC or safety-car pit loss without altering the actual race state."""
+    actual_status = race.lap_status.get(lap, "Unknown")
+    ref = race.pit_loss_ref or {}
+    options = ["Actual"]
+    if "vsc" in ref and actual_status not in ("VSC", "VSC ending"):
+        options.append("VSC")
+    if "sc" in ref and actual_status != "Safety car":
+        options.append("Safety car")
+    if len(options) <= 1:
+        return "Actual", base_loss, base_source
+    if st.session_state.get("strategy_scenario") not in options:
+        st.session_state.strategy_scenario = "Actual"
+    choice = st.segmented_control(
+        "Pit loss scenario",
+        options,
+        key="strategy_scenario",
+        required=True,
+        format_func=lambda s: f"Actual ({actual_status})" if s == "Actual" else f"What-if {s}",
+        help="Test how a VSC or safety car right now changes the stop window and rejoin order.",
+    )
+    if choice == "Actual":
+        return choice, base_loss, base_source
+    loss, source = pit_loss_now(stops[stops["Lap"] < lap], choice, race.pit_loss_ref)
+    return choice, loss, source
+
+
+def _focus_comparison(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str],
+                      loss: float, model, proj: pd.DataFrame) -> None:
+    """Side-by-side strategy snapshot for focus drivers using the active scenario pit loss."""
+    if model is None or len(focus) < 2:
+        return
+    tower_rows = tower.set_index("Driver")
+    proj_rows = proj.set_index("Driver")
+    running = tower.loc[~tower["Out"] & (tower["LapsDown"] == 0), "Driver"].tolist()
+    selected = st.session_state.get("window_driver")
+    if selected not in running:
+        selected = next((d for d in focus if d in running), running[0] if running else None)
+    cards = []
+    for driver in focus[:4]:
+        if driver not in tower_rows.index:
+            continue
+        row = tower_rows.loc[driver]
+        color = race.team_colors.get(driver, "#999999")
+        name = html.escape(explain.name(race, driver))
+        pos = "OUT" if row["Out"] else f"P{int(row['Pos'])}"
+        active = " active" if driver == selected else ""
+        if row["Out"] or row["LapsDown"] > 0:
+            note = "Retired" if row["Out"] else f"+{int(row['LapsDown'])}L behind leader"
+            cards.append(
+                f'<div class="pl-focus-card{active}">'
+                f'<div class="f-head"><span>{ui.driver_dot(color)}<b>{name}</b></span><span class="f-pos">{pos}</span></div>'
+                f'<div class="f-plan muted">{note}</div></div>'
+            )
+            continue
+        compound, age, used = _tyres(race, tower, driver, lap)
+        tyre_text = f"{compound.title()} · {age:.0f}L" if pd.notna(age) else compound.title()
+        best, window = _plan(race, tower, model, lap, loss, driver)
+        if best is None:
+            plan_html = '<div class="f-plan muted">No dry-stop window at this lap</div>'
+        else:
+            stay = _stay_delta(race, tower, model, lap, driver, compound, age, used, window)
+            if stay is not None and stay <= 0:
+                plan_html = '<div class="f-plan"><b>Stay out</b> · no more stops</div>'
+            else:
+                first = float(window[(window["Compound"] == best["Compound"]) & (window["LapsMore"] == 1)]["Lost"].iloc[0])
+                plan_html = (
+                    f'<div class="f-plan"><b>Stop L{lap + int(best["LapsMore"])}</b> · {html.escape(best["Compound"].title())}</div>'
+                    f'<div class="f-meta">Window L{lap + int(best["From"])}–{lap + int(best["To"])} · next lap +{first:.1f} s</div>'
+                )
+        rejoin_html = ""
+        if driver in proj_rows.index:
+            r = proj_rows.loc[driver]
+            ahead = race.last_names.get(r["CarAhead"]) or explain.name(race, r["CarAhead"]) if r["CarAhead"] else ""
+            behind = f"behind {html.escape(ahead)} {r['GapAhead']:.1f}s" if ahead else "clear air ahead"
+            rejoin_html = f'<div class="f-rejoin">Pit now → <b>P{int(r["Rejoin"])}</b> ({behind})</div>'
+        cards.append(
+            f'<div class="pl-focus-card{active}">'
+            f'<div class="f-head"><span>{ui.driver_dot(color)}<b>{name}</b></span><span class="f-pos">{pos}</span></div>'
+            f'<div class="f-tyre">{html.escape(tyre_text)}</div>'
+            f'{plan_html}{rejoin_html}</div>'
+        )
+    if len(cards) >= 2:
+        ui.label("Focus comparison")
+        st.html('<div class="pl-focus-grid">' + "".join(cards) + "</div>")
+
+
 def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str], loss: float, model) -> None:
     """When the model says a car should make its (last) stop, and what waiting or stopping now costs."""
     ui.label("Pit window")
@@ -229,8 +325,7 @@ def pit_window_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[s
         ui.label("Pre-race prior window · no measured dry laps")
 
     laps_left = race.total_laps - lap
-    rule_done = len(used & set(DRY)) >= 2
-    stay = stay_out_time(model, driver, compound, age, laps_left) - window["Total"].min() if rule_done else None
+    stay = _stay_delta(race, tower, model, lap, driver, compound, age, used, window)
     first = window[(window["Compound"] == best["Compound"]) & (window["LapsMore"] == 1)]["Lost"].iloc[0]
     if stay is not None and stay <= 0:
         verdict = (f"Quickest is no more stops: over {laps_left} laps a new set wouldn't pay back the "
@@ -310,10 +405,12 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
     battles = race.battles[race.battles["RivalStopLap"] + 1 <= lap]
     last = stops.iloc[-1] if not stops.empty else None
     context = context or explain.prepare(race, tower, lap)
-    loss, loss_source, model = context.loss, context.source, context.model
+    base_loss, base_source, model = context.loss, context.source, context.model
+    scenario, loss, loss_source = _scenario_loss(race, stops, lap, base_loss, base_source)
     ref = race.pit_loss_ref
+    loss_label = "Pit loss now" if scenario == "Actual" else f"What-if {scenario} loss"
     ui.strip([
-        ui.stat("Pit loss now", f"{loss:.1f} s" if loss else "–", small=short_source(loss_source) if loss else "",
+        ui.stat(loss_label, f"{loss:.1f} s" if loss else "–", small=short_source(loss_source) if loss else "",
                 tip=loss_source),
         ui.stat("Circuit reference", f"{ref['normal']:.1f} s" if ref else "–",
                 small=f"VSC {ref['vsc']:.1f} · SC {ref['sc']:.1f}" if ref and "vsc" in ref and "sc" in ref else "",
@@ -321,17 +418,20 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
         ui.stat("Stops", str(len(stops)),
                 small=f"latest {explain.name(race, last['Driver'])} L{last['Lap']}" if last is not None else ""),
     ])
+    if scenario != "Actual" and loss:
+        ui.note(f"What-if {scenario} scenario active: testing {loss:.1f} s pit loss ({loss_source}). "
+                f"Actual track status on lap {lap} is {race.lap_status.get(lap, 'Unknown')}.")
 
     ui.note('Compare conditional stop scenarios. Traffic, future safety cars and tyre availability are not simulated.')
     if loss:
+        proj_all = rejoin_projection(tower, loss)
+        _focus_comparison(race, tower, lap, focus, loss, model, proj_all)
         pit_window_view(race, tower, lap, focus, loss, model)
         ui.label("If they pit at the end of this lap")
         ui.note(f"Uses a pit loss of {loss:.1f} s ({loss_source}). Under a safety car or VSC a stop costs less, "
                 "which is why teams pit then.")
         everyone = st.toggle("All cars on the lead lap", value=False, key="rejoin_all")
-        proj = rejoin_projection(tower, loss)
-        if not everyone:
-            proj = proj[proj["Driver"].isin(focus)]
+        proj = proj_all if everyone else proj_all[proj_all["Driver"].isin(focus)]
         if model is not None and model.prior_only:
             ui.note("Rejoin positions use the current gaps. Catch estimates wait for observed pace from both drivers.")
         def short_gap(code: str, gap: float) -> str:

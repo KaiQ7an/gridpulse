@@ -155,3 +155,21 @@ def test_pit_window_chart_keeps_window_label_clear_of_legend():
     assert fig.layout.yaxis.title.text == 'Time vs reference (s)'
     within = next(a for a in fig.layout.annotations if a.text == 'within 1 s')
     assert within.yshift < 0
+
+
+def test_strategy_focus_comparison_and_what_if_scenario(monkeypatch):
+    monkeypatch.setenv('GRIDPULSE_OFFLINE', '1')
+    at = AppTest.from_file(APP, default_timeout=90)
+    at.query_params.update(year='2025', round='14', lap='18', drivers='LEC,PIA,NOR', view='Strategy', mode='replay')
+    at.run()
+    assert not at.exception
+    markup = ''.join(h.proto.body for h in at.get('html'))
+    assert 'Focus comparison' in markup
+    assert 'Charles Leclerc' in markup and 'Oscar Piastri' in markup
+    assert 'Actual (Green)' in at.segmented_control(key='strategy_scenario').options
+    assert 'What-if Safety car' in at.segmented_control(key='strategy_scenario').options
+    at.segmented_control(key='strategy_scenario').set_value('Safety car').run()
+    assert not at.exception
+    updated = ''.join(h.proto.body for h in at.get('html'))
+    assert 'What-if Safety car loss' in updated
+    assert 'What-if Safety car scenario active' in updated
