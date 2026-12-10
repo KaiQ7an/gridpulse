@@ -43,11 +43,14 @@ def test_build_duel_player_and_gif_export():
     assert len(duel["world_track"]) > 20 and len(duel["world_track"][0]) == 3
     assert len(duel["ref"]["mx"]) == 40 and len(duel["ref"]["mz"]) == 40 and len(duel["ref"]["s"]) == 40
     assert len(duel["ref"]["heading"]) == 40 and np.ptp(duel["ref"]["mz"]) > 0
+    assert len(duel["microsectors"]) == 28 and duel["zones"]
+    assert all(z["type"] and z["driver"] in {"VER", "NOR"} for z in duel["zones"])
     step_spd = np.hypot(np.diff(duel["ref"]["mx"]), np.diff(duel["ref"]["my"])) / np.diff(duel["times"]) * 3.6
     assert np.diff(step_spd[:-1]).max() < 20  # smooth constant-speed lap must not surge or brake wildly
     html_doc = duel_player_html(duel, dark=True)
     assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
     assert "3D Chase" in html_doc and "2D Chase" in html_doc and "Full Map" in html_doc
+    assert "time gained" in html_doc and "time lost" in html_doc
     gif_bytes = render_duel_gif(duel, max_frames=12)
     img = Image.open(io.BytesIO(gif_bytes))
     assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12

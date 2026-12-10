@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 from PIL import Image, ImageDraw, ImageFont
 
-from gridpulse.onboard.compare import aligned_distance, rotate
+from gridpulse.onboard.compare import align, aligned_distance, minisectors, rotate
 from gridpulse.onboard.data import DriverLap, OnboardData
 
 TYRE_RING = {"SOFT": "#EF4444", "MEDIUM": "#FACC15", "HARD": "#F8FAFC",
@@ -192,6 +192,110 @@ def _live_gap(times: np.ndarray, ref_s: dict, other_s: dict) -> np.ndarray:
     return np.round(gap, 3)
 
 
+def _track_advantage_zones(ref_tel: pd.DataFrame, other_tel: pd.DataFrame, s_grid: np.ndarray,
+                           path_heading: np.ndarray, track: list[list[float]], m_per_unit: float,
+                           corners: list[dict], ref_code: str, other_code: str) -> tuple[list[dict], list[dict]]:
+    """Build F1-broadcast micro-sector advantage lines and top corner/straight gain/loss callouts."""
+    aligned = align(ref_tel, other_tel, step=8.0)
+    if aligned.empty or len(track) < 8 or float(aligned["Distance"].max()) <= 0:
+        return [], []
+
+    ms = minisectors(aligned, n=28)
+    track_m = s_grid * m_per_unit
+    n_pts = len(track)
+    microsectors: list[dict] = []
+    for row in ms.itertuples():
+        s0, s1, gain = float(row.Start), float(row.End), float(row.Gain)
+        i0 = int(np.clip(np.searchsorted(track_m, s0, side="left"), 0, n_pts - 2))
+        i1 = int(np.clip(np.searchsorted(track_m, s1, side="right"), i0 + 1, n_pts - 1))
+        who = "even" if abs(gain) < 0.004 else ("ref" if gain > 0 else "other")
+        microsectors.append({"i0": i0, "i1": i1, "s0": round(s0, 1), "s1": round(s1, 1),
+                             "who": who, "gain": round(gain, 3)})
+
+    # Group adjacent micro-sectors with the same advantage owner (capped so long stretches still name features).
+    runs: list[list[dict]] = []
+    for seg in microsectors:
+        if seg["who"] == "even":
+            continue
+        if runs and runs[-1][0]["who"] == seg["who"] and len(runs[-1]) < 5:
+            runs[-1].append(seg)
+        else:
+            runs.append([seg])
+
+    ang_u = np.unwrap(path_heading)
+    curv = np.abs(np.gradient(ang_u)) / np.maximum(1.0, np.gradient(track_m))
+    tx_arr = np.array([p[0] for p in track], dtype=float)
+    ty_arr = np.array([p[1] for p in track], dtype=float)
+    cx_mid, cy_mid = float(tx_arr.mean()), float(ty_arr.mean())
+
+    candidates: list[dict] = []
+    for grp in runs:
+        s0, s1 = grp[0]["s0"], grp[-1]["s1"]
+        i0, i1 = grp[0]["i0"], grp[-1]["i1"]
+        gain = sum(g["gain"] for g in grp)
+        if abs(gain) < 0.012:
+            continue
+        who = "ref" if gain > 0 else "other"
+        mask = (aligned["Distance"] >= s0) & (aligned["Distance"] <= s1)
+        sub = aligned.loc[mask]
+        if sub.empty:
+            continue
+        if "RefSpeed" in sub and "OtherSpeed" in sub:
+            spd_both = pd.concat([sub["RefSpeed"], sub["OtherSpeed"]])
+            min_spd = float(spd_both.min())
+        else:
+            min_spd = 180.0
+        peak_curv = float(curv[i0 : i1 + 1].max())
+        mean_curv = float(curv[i0 : i1 + 1].mean())
+
+        near_corners = [c for c in corners if (s0 - 45.0) <= float(c["d"]) <= (s1 + 45.0)]
+        c_lbl = near_corners[len(near_corners) // 2]["label"] if near_corners else ""
+        if peak_curv < 0.0045 or (mean_curv < 0.003 and min_spd >= 225.0):
+            z_type = "Straight"
+        elif min_spd >= 180.0:
+            z_type = f"High-speed ({c_lbl})" if c_lbl else "High-speed"
+        elif min_spd >= 115.0:
+            z_type = f"Medium corner ({c_lbl})" if c_lbl else "Medium corner"
+        else:
+            z_type = f"Slow corner ({c_lbl})" if c_lbl else "Slow corner"
+
+        i_mid = (i0 + i1) // 2
+        ax, ay = float(tx_arr[i_mid]), float(ty_arr[i_mid])
+        dx, dy = ax - cx_mid, ay - cy_mid
+        norm = math.hypot(dx, dy) or 1.0
+        candidates.append({
+            "i0": i0,
+            "i1": i1,
+            "s0": s0,
+            "s1": s1,
+            "who": who,
+            "driver": ref_code if who == "ref" else other_code,
+            "gain": round(gain, 3),
+            "type": z_type,
+            "x": round(ax, 4),
+            "y": round(ay, 4),
+            "nx": round(dx / norm, 3),
+            "ny": round(dy / norm, 3),
+        })
+
+    # Keep top callouts balanced across both drivers when both gained meaningfully, with clean spatial separation.
+    candidates.sort(key=lambda z: abs(z["gain"]), reverse=True)
+    picked: list[dict] = []
+    for side in ("ref", "other"):
+        best_side = next((z for z in candidates if z["who"] == side), None)
+        if best_side and all(math.hypot(best_side["x"] - p["x"], best_side["y"] - p["y"]) >= 0.16 for p in picked):
+            picked.append(best_side)
+    for z in candidates:
+        if len(picked) >= 5:
+            break
+        if z in picked:
+            continue
+        if all(math.hypot(z["x"] - p["x"], z["y"] - p["y"]) >= 0.18 for p in picked):
+            picked.append(z)
+    picked.sort(key=lambda z: z["s0"])
+    return microsectors, picked
+
+
 def build_track_duel(data: OnboardData, *, n_frames: int = 320,
                      display_names: tuple[str, str] | None = None) -> dict | None:
     """Build normalized keyframes and 3D metric chase coordinates for a two-car track duel."""
@@ -267,6 +371,9 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     rmx, rmy, rmz = to_metres(ref_s["x"], ref_s["y"], ref_s["z"])
     omx, omy, omz = to_metres(other_s["x"], other_s["y"], other_s["z"])
     gaps = _live_gap(times, ref_s, other_s)
+    microsectors, zones = _track_advantage_zones(
+        ref_tel, other_tel, s_grid, path_heading, track, m_per_unit, corners, data.ref.driver, data.other.driver
+    )
 
     def pack(lap: DriverLap, sample: dict, px: np.ndarray, py: np.ndarray,
              mx: np.ndarray, my: np.ndarray, mz: np.ndarray, color: str, dash: str, label: str) -> dict:
@@ -305,6 +412,8 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
         "world_track": world_track,
         "track_s": track_s,
         "corners": corners,
+        "microsectors": microsectors,
+        "zones": zones,
         "caveats": cav_ref + cav_other,
         "ref": pack(data.ref, ref_s, rx_n, ry_n, rmx, rmy, rmz, data.colors[0], data.dashes[0], names[0]),
         "other": pack(data.other, other_s, ox_n, oy_n, omx, omy, omz, data.colors[1], data.dashes[1], names[1]),
@@ -320,8 +429,6 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
     ink = "#F1F5F9" if dark else "#0F172A"
     muted = "#94A3B8" if dark else "#64748B"
     track_col = "rgba(148,163,184,0.34)"
-    corner_bg = "rgba(30,41,59,0.92)"
-    corner_fg = "#CBD5E1"
     uid = f"gp_duel_{abs(hash((duel['ref']['label'], duel['other']['label'], duel['title']))) % 10**7}"
     return f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><style>
@@ -400,6 +507,8 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
   const root=document.getElementById("{uid}"),cv=document.getElementById("{uid}_cv"),ctx=cv.getContext("2d");
   const playBtn=document.getElementById("{uid}_play"),rstBtn=document.getElementById("{uid}_rst"),sc=document.getElementById("{uid}_sc");
   const times=D.times,maxT=times[times.length-1]||1,trackS=D.track_s,wt=D.world_track;
+  const rLineCol=D.ref.color,oLineCol=(D.other.dashed||D.other.color.toLowerCase()===D.ref.color.toLowerCase())?"#F59E0B":D.other.color;
+  const segColor=who=>who==="ref"?rLineCol:(who==="other"?oLineCol:"rgba(148,163,184,0.45)");
   document.getElementById("{uid}_tmax").textContent=fmt(maxT);
   let curT=0,playing=true,speed=1,view="3d",lastTs=null;
   let camX=D.ref.mx[0],camY=D.ref.my[0],camAng=D.ref.heading[0],camSpan=30;
@@ -770,24 +879,51 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
   }}
 
   function drawMiniMap(W,H){{
-    const mw=Math.round(W*0.23),mh=Math.round(H*0.26),mx0=Math.round(W*0.5-mw*0.5),my0=10;
+    const mw=Math.round(W*0.24),mh=Math.round(H*0.26),mx0=Math.round(W*0.5-mw*0.5),my0=10;
     ctx.save();
-    ctx.fillStyle="rgba(12,16,24,0.74)";
+    ctx.fillStyle="rgba(12,16,24,0.78)";
     ctx.strokeStyle="rgba(255,255,255,0.14)";ctx.lineWidth=1;
     ctx.beginPath();ctx.roundRect(mx0,my0,mw,mh,9);ctx.fill();ctx.stroke();
     if(D.track.length>1){{
-      ctx.beginPath();
-      D.track.forEach((p,i)=>{{
-        const x=mx0+8+p[0]*(mw-16),y=my0+6+p[1]*(mh-12);
-        i?ctx.lineTo(x,y):ctx.moveTo(x,y);
-      }});
-      ctx.strokeStyle="rgba(226,232,240,0.72)";ctx.lineWidth=2;ctx.stroke();
+      if(D.microsectors && D.microsectors.length){{
+        ctx.lineCap="round";ctx.lineJoin="round";
+        D.microsectors.forEach(ms=>{{
+          ctx.beginPath();
+          for(let i=ms.i0;i<=ms.i1;i++){{
+            const p=D.track[i],x=mx0+8+p[0]*(mw-16),y=my0+6+p[1]*(mh-12);
+            i===ms.i0?ctx.moveTo(x,y):ctx.lineTo(x,y);
+          }}
+          ctx.strokeStyle=segColor(ms.who);ctx.lineWidth=2.6;ctx.stroke();
+        }});
+      }}else{{
+        ctx.beginPath();
+        D.track.forEach((p,i)=>{{
+          const x=mx0+8+p[0]*(mw-16),y=my0+6+p[1]*(mh-12);
+          i?ctx.lineTo(x,y):ctx.moveTo(x,y);
+        }});
+        ctx.strokeStyle="rgba(226,232,240,0.72)";ctx.lineWidth=2;ctx.stroke();
+      }}
     }}
     [D.other,D.ref].forEach(c=>{{
       const x=mx0+8+splineAt(c.x,curT)*(mw-16),y=my0+6+splineAt(c.y,curT)*(mh-12);
       ctx.beginPath();ctx.arc(x,y,4.2,0,Math.PI*2);ctx.fillStyle=c.color;ctx.fill();
       ctx.strokeStyle="#FFFFFF";ctx.lineWidth=1;ctx.stroke();
     }});
+    // Live active zone ticker directly beneath mini-map during Chase playback
+    const rsNow=sampleAt(D.ref.s,curT);
+    const activeZ=(D.zones||[]).find(z=>rsNow>=z.s0 && rsNow<=z.s1);
+    if(activeZ){{
+      const s=Math.max(1,W/720);
+      const gainStr=activeZ.gain>=0?("+"+activeZ.gain.toFixed(3)+"s time gained"):(activeZ.gain.toFixed(3)+"s time lost");
+      const txt=activeZ.type.toUpperCase()+" · "+D.ref.code+" "+gainStr;
+      ctx.font="700 "+Math.round(9.5*s)+"px -apple-system,sans-serif";
+      const tw=ctx.measureText(txt).width+20*s,th=Math.round(18*s),px=W*0.5-tw*0.5,py=my0+mh+5*s;
+      ctx.fillStyle="rgba(12,16,24,0.88)";ctx.strokeStyle="rgba(255,255,255,0.16)";ctx.lineWidth=s;
+      ctx.beginPath();ctx.roundRect(px,py,tw,th,th*0.5);ctx.fill();ctx.stroke();
+      ctx.fillStyle=segColor(activeZ.who);ctx.beginPath();ctx.arc(px+10*s,py+th*0.5,3*s,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle=activeZ.gain>=0?"#4ADE80":"#FB7185";
+      ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(txt,px+17*s,py+th*0.5+0.5);
+    }}
     ctx.restore();
   }}
 
@@ -873,27 +1009,88 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
   }}
 
   function drawMapCar(px,py,car,t,tagUp,W,H){{
+    const s=Math.max(1,W/720);
     const tail=[];for(let k=14;k>=0;k--){{const kt=Math.max(0,t-k*0.25);tail.push([sampleAt(car.x,kt)*W,sampleAt(car.y,kt)*H]);}}
     for(let i=1;i<tail.length;i++){{ctx.beginPath();ctx.moveTo(tail[i-1][0],tail[i-1][1]);ctx.lineTo(tail[i][0],tail[i][1]);ctx.strokeStyle=car.color;ctx.globalAlpha=0.08+0.72*(i/tail.length);ctx.lineWidth=Math.max(2,W*0.0042);ctx.lineCap="round";ctx.stroke();}}
-    ctx.globalAlpha=1;ctx.beginPath();ctx.arc(px,py,Math.max(6,W*0.0085),0,Math.PI*2);ctx.fillStyle=car.color;ctx.fill();ctx.lineWidth=2;ctx.strokeStyle="#ffffff";ctx.stroke();
-    const dy=tagUp?-18:18,pad=6;ctx.font="700 "+Math.max(11,Math.round(W*0.014))+"px -apple-system,sans-serif";
-    const tw=ctx.measureText(car.code).width,bw=tw+pad*2,bh=19;
-    const bx=Math.min(W-bw-6,Math.max(6,px-bw/2)),by=Math.min(H-bh-6,Math.max(6,py+dy-bh/2));
-    ctx.fillStyle=car.color;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,6);ctx.fill();
+    ctx.globalAlpha=1;ctx.beginPath();ctx.arc(px,py,5.5*s,0,Math.PI*2);ctx.fillStyle=car.color;ctx.fill();ctx.lineWidth=1.8*s;ctx.strokeStyle="#ffffff";ctx.stroke();
+    const dy=(tagUp?-18:18)*s,pad=6*s;ctx.font="700 "+Math.round(10.5*s)+"px -apple-system,sans-serif";
+    const tw=ctx.measureText(car.code).width,bw=tw+pad*2,bh=18*s;
+    const bx=Math.min(W-bw-6*s,Math.max(6*s,px-bw/2)),by=Math.min(H-bh-6*s,Math.max(6*s,py+dy-bh/2));
+    ctx.fillStyle=car.color;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,5*s);ctx.fill();
     ctx.fillStyle="#ffffff";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(car.code,bx+bw/2,by+bh/2+0.5);
   }}
   function drawMap(W,H){{
+    const s=Math.max(1,W/720);
     ctx.fillStyle="#11171F";ctx.fillRect(0,0,W,H);
+    const roadW=Math.max(7,W*0.013);
     if(D.track.length>1){{
+      // Dark asphalt track bed beneath F1-broadcast colored micro-sectors
       ctx.beginPath();D.track.forEach((p,i)=>i?ctx.lineTo(p[0]*W,p[1]*H):ctx.moveTo(p[0]*W,p[1]*H));
-      ctx.strokeStyle="{track_col}";ctx.lineWidth=Math.max(6,W*0.011);ctx.lineJoin="round";ctx.lineCap="round";ctx.stroke();
+      ctx.strokeStyle="rgba(148,163,184,0.16)";ctx.lineWidth=roadW*1.65;ctx.lineJoin="round";ctx.lineCap="round";ctx.stroke();
+      if(D.microsectors && D.microsectors.length){{
+        D.microsectors.forEach(ms=>{{
+          ctx.beginPath();
+          for(let i=ms.i0;i<=ms.i1;i++){{
+            const p=D.track[i];
+            i===ms.i0?ctx.moveTo(p[0]*W,p[1]*H):ctx.lineTo(p[0]*W,p[1]*H);
+          }}
+          ctx.strokeStyle=segColor(ms.who);ctx.lineWidth=roadW;ctx.lineJoin="round";ctx.lineCap="round";ctx.stroke();
+        }});
+      }}else{{
+        ctx.strokeStyle="{track_col}";ctx.lineWidth=roadW;ctx.stroke();
+      }}
       const p0=D.track[0],p1=D.track[1],dx=p1[0]-p0[0],dy=p1[1]-p0[1],len=Math.hypot(dx,dy)||1,nx=-dy/len*0.02*W,ny=dx/len*0.02*H;
-      ctx.beginPath();ctx.moveTo(p0[0]*W-nx,p0[1]*H-ny);ctx.lineTo(p0[0]*W+nx,p0[1]*H+ny);ctx.strokeStyle="#E10600";ctx.lineWidth=3;ctx.stroke();
+      ctx.beginPath();ctx.moveTo(p0[0]*W-nx,p0[1]*H-ny);ctx.lineTo(p0[0]*W+nx,p0[1]*H+ny);ctx.strokeStyle="#F8FAFC";ctx.lineWidth=2.5*s;ctx.stroke();
     }}
-    ctx.font="600 "+Math.max(9,Math.round(W*0.010))+"px -apple-system,sans-serif";
-    D.corners.forEach(c=>{{const cx=c.x*W,cy=c.y*H;ctx.fillStyle="{corner_bg}";ctx.beginPath();ctx.arc(cx,cy,Math.max(8,W*0.010),0,Math.PI*2);ctx.fill();ctx.fillStyle="{corner_fg}";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(c.label.replace("T",""),cx,cy+0.5);}});
+    ctx.font="600 "+Math.round(8.5*s)+"px -apple-system,sans-serif";
+    D.corners.forEach(c=>{{const cx=c.x*W,cy=c.y*H;ctx.fillStyle="rgba(15,23,42,0.88)";ctx.beginPath();ctx.arc(cx,cy,6.5*s,0,Math.PI*2);ctx.fill();ctx.fillStyle="#CBD5E1";ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillText(c.label.replace("T",""),cx,cy+0.5);}});
+
+    // F1 Broadcast Advantage Zone Callouts (Straight / High-speed / Slow corner + time gained / time lost)
+    const placed=[];
+    (D.zones||[]).forEach(z=>{{
+      const ax=z.x*W,ay=z.y*H,col=segColor(z.who);
+      const isGain=z.gain>=0;
+      const topTxt=z.type.toUpperCase()+(isGain?"":" · "+z.driver+" FASTER");
+      const botTxt=D.ref.code+" "+(isGain?("+"+z.gain.toFixed(3)+"s time gained"):(z.gain.toFixed(3)+"s time lost"));
+      ctx.font="700 "+Math.round(9*s)+"px -apple-system,sans-serif";const w1=ctx.measureText(topTxt).width;
+      ctx.font="800 "+Math.round(10*s)+"px -apple-system,sans-serif";const w2=ctx.measureText(botTxt).width;
+      const bw=Math.max(w1,w2)+18*s,bh=31*s;
+      let bx=ax+z.nx*46*s-bw*0.5,by=ay+z.ny*36*s-bh*0.5;
+      bx=Math.max(10*s,Math.min(W-bw-10*s,bx));
+      by=Math.max(36*s,Math.min(H-bh-8*s,by));
+      // Push vertically clear of any earlier callout box
+      for(let tries=0;tries<4;tries++){{
+        const hit=placed.find(p=>bx<p.x+p.w+6*s && bx+bw+6*s>p.x && by<p.y+p.h+6*s && by+bh+6*s>p.y);
+        if(!hit)break;
+        by=(by+bh+8*s<=H-8*s)?by+bh+8*s:Math.max(38*s,by-bh-8*s);
+      }}
+      placed.push({{x:bx,y:by,w:bw,h:bh}});
+      const lx=Math.max(bx,Math.min(bx+bw,ax)),ly=Math.max(by,Math.min(by+bh,ay));
+      ctx.strokeStyle=col;ctx.lineWidth=1.4*s;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(lx,ly);ctx.stroke();
+      ctx.fillStyle=col;ctx.beginPath();ctx.arc(ax,ay,3.8*s,0,Math.PI*2);ctx.fill();
+      ctx.strokeStyle="#0B1018";ctx.lineWidth=1.2*s;ctx.stroke();
+      ctx.fillStyle="rgba(12,17,26,0.92)";ctx.strokeStyle="rgba(255,255,255,0.16)";ctx.lineWidth=s;
+      ctx.beginPath();ctx.roundRect(bx,by,bw,bh,6*s);ctx.fill();ctx.stroke();
+      ctx.fillStyle=col;ctx.beginPath();ctx.roundRect(bx,by,3.5*s,bh,[6*s,0,0,6*s]);ctx.fill();
+      ctx.textAlign="left";ctx.textBaseline="top";
+      ctx.font="700 "+Math.round(9*s)+"px -apple-system,sans-serif";ctx.fillStyle="#CBD5E1";ctx.fillText(topTxt,bx+9*s,by+4*s);
+      ctx.font="800 "+Math.round(10*s)+"px -apple-system,sans-serif";ctx.fillStyle=isGain?"#4ADE80":"#FB7185";ctx.fillText(botTxt,bx+9*s,by+16*s);
+    }});
+
+    // Top-left Advantage Line Legend Pill (compact so top corners stay unobstructed)
+    const legA=D.ref.code+" faster (gained)",legB=D.other.code+" faster";
+    ctx.font="700 "+Math.round(10*s)+"px -apple-system,sans-serif";
+    const lw=Math.round(ctx.measureText(legA).width+ctx.measureText(legB).width+48*s);
+    ctx.fillStyle="rgba(12,17,26,0.90)";ctx.strokeStyle="rgba(255,255,255,0.16)";ctx.lineWidth=s;
+    ctx.beginPath();ctx.roundRect(10*s,8*s,lw,22*s,11*s);ctx.fill();ctx.stroke();
+    ctx.fillStyle=rLineCol;ctx.beginPath();ctx.arc(21*s,19*s,3.8*s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#E2E8F0";ctx.textAlign="left";ctx.textBaseline="middle";ctx.fillText(legA,29*s,19*s);
+    const x2=37*s+ctx.measureText(legA).width;
+    ctx.fillStyle=oLineCol;ctx.beginPath();ctx.arc(x2,19*s,3.8*s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle="#E2E8F0";ctx.fillText(legB,x2+8*s,19*s);
+
     const rx=sampleAt(D.ref.x,curT)*W,ry=sampleAt(D.ref.y,curT)*H,ox=sampleAt(D.other.x,curT)*W,oy=sampleAt(D.other.y,curT)*H;
-    const close=Math.hypot(rx-ox,ry-oy)<38;drawMapCar(ox,oy,D.other,curT,!close,W,H);drawMapCar(rx,ry,D.ref,curT,true,W,H);
+    const close=Math.hypot(rx-ox,ry-oy)<38*s;drawMapCar(ox,oy,D.other,curT,!close,W,H);drawMapCar(rx,ry,D.ref,curT,true,W,H);
   }}
   function render(dt=0.016){{
     const W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
@@ -1032,7 +1229,14 @@ def render_duel_gif(duel: dict, *, max_frames: int = 96, width: int = 840, heigh
             _draw_pil_f1_car(d, px, py, ang - rang, col, tcol, scale, car["brake"][i] > 20)
 
         d.rounded_rectangle((mx0, my0, mx0 + mw, my0 + mh), radius=8, fill=(12, 16, 24), outline=(55, 65, 81))
-        if len(mini_pts) > 1:
+        o_map_col = (245, 158, 11) if (duel["other"]["dashed"] or c_other == c_ref) else c_other
+        if duel.get("microsectors"):
+            for ms in duel["microsectors"]:
+                pts = mini_pts[ms["i0"] : ms["i1"] + 1]
+                if len(pts) > 1:
+                    col = c_ref if ms["who"] == "ref" else (o_map_col if ms["who"] == "other" else (148, 163, 184))
+                    d.line(pts, fill=col, width=2)
+        elif len(mini_pts) > 1:
             d.line(mini_pts, fill=(203, 213, 225), width=2)
         for car, col in ((duel["other"], c_other), (duel["ref"], c_ref)):
             cx = mx0 + 8 + int(car["x"][i] * (mw - 16))
