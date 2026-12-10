@@ -51,6 +51,7 @@ def test_build_duel_player_and_gif_export():
     assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
     assert "3D Chase" in html_doc and "2D Chase" in html_doc and "Full Map" in html_doc
     assert "time gained" in html_doc and "time lost" in html_doc
+    assert "Brake %%" not in html_doc and "OFF" in html_doc
     gif_bytes = render_duel_gif(duel, max_frames=12)
     img = Image.open(io.BytesIO(gif_bytes))
     assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12
@@ -67,6 +68,45 @@ def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():
     minor_gap.telemetry.loc[10, "X"] = np.nan  # 1 interpolated coordinate should still animate with caveat
     duel = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, minor_gap, corners, 0.0))
     assert duel is not None and duel["caveats"]
+    assert duel["zones"] == [] and duel["microsectors"] == []
+
+    desynced = _circle_lap("NOR", 81.0)
+    desynced.telemetry["PositionOffsetS"] = 10.0  # 10 s GPS/telemetry offset flagged by comparison_issues
+    duel_bad = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, desynced, corners, 0.0))
+    assert duel_bad is not None
+    assert duel_bad["zones"] == [] and duel_bad["microsectors"] == []
+    assert any("offset exceeds 0.5 s" in c for c in duel_bad["caveats"])
+
+
+def test_identical_variable_speed_telemetry_has_zero_ghost_gap():
+    t = np.linspace(0.0, 40.0, 201)
+    speed = 190.0 + 110.0 * np.sin(2 * np.pi * t / 20.0)
+    dist = np.concatenate(([0.0], np.cumsum(0.5 * (speed[:-1] + speed[1:]) / 3.6 * np.diff(t))))
+    angle = dist / max(1.0, dist[-1]) * 2 * np.pi
+    tel = pd.DataFrame({
+        "Distance": dist,
+        "Time": pd.to_timedelta(t, unit="s"),
+        "Speed": speed,
+        "Throttle": np.where(speed > 180.0, 100.0, 45.0),
+        "Brake": pd.Series(speed < 120.0, dtype="boolean"),
+        "nGear": np.clip((speed / 42).astype(int), 2, 8),
+        "X": 1000 * np.cos(angle),
+        "Y": 1000 * np.sin(angle),
+        "Z": 40 * np.sin(angle),
+    })
+    lap_a = DriverLap("VER", "Red Bull", pd.Timedelta(seconds=40.0),
+                      (pd.Timedelta(seconds=13.0), pd.Timedelta(seconds=13.0), pd.Timedelta(seconds=14.0)),
+                      "SOFT", 1, 1, tel, "#3671C6")
+    lap_b = DriverLap("PER", "Red Bull", pd.Timedelta(seconds=40.0),
+                      (pd.Timedelta(seconds=13.0), pd.Timedelta(seconds=13.0), pd.Timedelta(seconds=14.0)),
+                      "SOFT", 1, 2, tel.copy(), "#3671C6")
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    duel = build_track_duel(OnboardData("2026 Test", "Qualifying", lap_a, lap_b, corners, 0.0), n_frames=120)
+    assert duel is not None
+    assert float(np.max(np.abs(duel["gaps"]))) == 0.0
+    sep_m = np.hypot(np.subtract(duel["ref"]["mx"], duel["other"]["mx"]),
+                     np.subtract(duel["ref"]["my"], duel["other"]["my"]))
+    assert float(np.max(sep_m)) == 0.0
 
 
 def test_quali_progression_chart_plots_cutoffs_and_drivers():

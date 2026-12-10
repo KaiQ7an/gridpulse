@@ -349,21 +349,36 @@ def _max_iso_utc(rows: list[dict]) -> pd.Timestamp | None:
 
 def _cursor_get_laps(sk: int, bucket: dict, *, api_key: str | None) -> tuple[list[dict], int, bool]:
     by_key = bucket.setdefault("laps", {})
+    by_driver = bucket.setdefault("laps_by_driver", {})
+    retired = bucket.get("retired_drivers", set())
     params = {"session_key": sk}
     incremental = bool(by_key)
     if incremental:
-        open_laps = [int(r["lap_number"]) for r in by_key.values()
-                     if r.get("lap_number") is not None and pd.isna(r.get("lap_duration"))]
-        resume = min(open_laps) if open_laps else max(
-            (int(r["lap_number"]) for r in by_key.values() if r.get("lap_number") is not None),
-            default=1,
-        )
-        params["lap_number>"] = max(0, resume - 1)
+        if not by_driver:
+            for (dnum, lap_no), row in by_key.items():
+                info = by_driver.setdefault(int(dnum), {"max": 0, "open": set()})
+                info["max"] = max(info["max"], int(lap_no))
+                if pd.isna(row.get("lap_duration")):
+                    info["open"].add(int(lap_no))
+        driver_resumes = []
+        for dnum, info in by_driver.items():
+            if dnum in retired and not info["open"]:
+                continue
+            driver_resumes.append(min(info["open"]) if info["open"] else info["max"] + 1)
+        if driver_resumes:
+            params["lap_number>"] = max(0, min(driver_resumes) - 1)
     fresh = get("laps", cache=False, refresh=True, api_key=api_key, **params)
     for row in fresh:
         dnum, lap_no = row.get("driver_number"), row.get("lap_number")
         if dnum is not None and lap_no is not None:
-            by_key[(int(dnum), int(lap_no))] = dict(row)
+            dnum, lap_no = int(dnum), int(lap_no)
+            by_key[(dnum, lap_no)] = dict(row)
+            info = by_driver.setdefault(dnum, {"max": 0, "open": set()})
+            info["max"] = max(info["max"], lap_no)
+            if pd.isna(row.get("lap_duration")):
+                info["open"].add(lap_no)
+            else:
+                info["open"].discard(lap_no)
     return list(by_key.values()), len(fresh), incremental
 
 
@@ -415,6 +430,11 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
             raise OpenF1Error("OpenF1 has no lap data for this race yet")
         stint_rows = get("stints", cache=False, refresh=True, api_key=api_key, session_key=sk)
         result_rows = get("session_result", cache=False, refresh=True, api_key=api_key, session_key=sk)
+        bucket["retired_drivers"] = {
+            int(r["driver_number"])
+            for r in result_rows
+            if r.get("driver_number") is not None and (r.get("dnf") or r.get("dns") or r.get("dsq"))
+        }
         pit_rows, pit_fetched, pit_inc = _cursor_get_date("pit", sk, bucket, api_key=api_key)
         rc_rows, rc_fetched, rc_inc = _cursor_get_date("race_control", sk, bucket, api_key=api_key)
         wx_rows, wx_fetched, wx_inc = _cursor_get_date("weather", sk, bucket, api_key=api_key)

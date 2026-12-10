@@ -188,3 +188,35 @@ def test_collector_uses_incremental_cursors_without_duplicating_rows(tmp_path, m
     assert race.live_lap == 6
     assert len(race.messages) == 1
     assert race.laps[race.laps["LapNumber"] == 6]["Position"].notna().all()
+
+
+def test_cursor_get_laps_does_not_skip_trailing_driver_laps(monkeypatch):
+    seen_queries = []
+    poll = {"step": 1}
+
+    def fake_get(endpoint, cache=False, refresh=True, api_key=None, **params):
+        seen_queries.append(dict(params))
+        if poll["step"] == 1:
+            return [
+                {"driver_number": 1, "lap_number": 10, "lap_duration": 89.2},
+                {"driver_number": 44, "lap_number": 8, "lap_duration": 91.5},
+                {"driver_number": 99, "lap_number": 2, "lap_duration": 95.0},
+            ]
+        # Second poll arrives with trailing driver's lap 9 and leader's lap 11
+        return [
+            {"driver_number": 44, "lap_number": 9, "lap_duration": 91.1},
+            {"driver_number": 1, "lap_number": 11, "lap_duration": 89.4},
+        ]
+
+    monkeypatch.setattr(openf1, "get", fake_get)
+    bucket = {"retired_drivers": {99}}
+    rows1, _, inc1 = openf1._cursor_get_laps(1, bucket, api_key=None)
+    assert inc1 is False and len(rows1) == 3
+
+    poll["step"] = 2
+    seen_queries.clear()
+    rows2, _, inc2 = openf1._cursor_get_laps(1, bucket, api_key=None)
+    assert inc2 is True
+    # Leader is on lap 10, retired #99 stopped at 2, trailing active #44 finished lap 8 -> query must include lap 9 (>=9, i.e. lap_number> == 8)
+    assert seen_queries[0].get("lap_number>") == 8
+    assert {(r["driver_number"], r["lap_number"]) for r in rows2} >= {(1, 10), (1, 11), (44, 8), (44, 9)}

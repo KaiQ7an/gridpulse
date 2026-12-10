@@ -134,12 +134,15 @@ def test_gear_traces_use_discrete_steps_and_energy_overlays_annotate_charts():
     main_fig = telemetry_figure(data, aligned, energy_overlays=True)
     raw_fig = raw_telemetry_figure(data, energy_overlays=True)
     for fig in (main_fig, raw_fig):
-        gear_shapes = [trace.line.shape for trace in fig.data if trace.hovertemplate and "gear " in trace.hovertemplate]
-        assert gear_shapes and set(gear_shapes) == {"hv"}
-        brake_traces = [trace for trace in fig.data if trace.hovertemplate and trace.yaxis in ("y3", "y4")
-                        and "%" in trace.hovertemplate and "Throttle" not in (trace.yaxis or "")]
+        gear_lines = [trace.line for trace in fig.data if trace.hovertemplate and "gear " in trace.hovertemplate]
+        assert gear_lines and {line.shape for line in gear_lines} == {"spline"}
+        assert {line.smoothing for line in gear_lines} == {1.3}
+        brake_traces = [trace for trace in fig.data if trace.hovertemplate and "brake " in trace.hovertemplate]
         assert not any(trace.type == "bar" for trace in fig.data)
         assert len(brake_traces) >= 2
+        y_titles = [getattr(getattr(fig.layout[k], "title", None), "text", "") or ""
+                    for k in fig.layout if str(k).startswith("yaxis")]
+        assert "Brake (on/off)" in y_titles and all("Brake %" not in t for t in y_titles)
         names = {trace.name for trace in fig.data}
         assert {"Speed loss (full throttle)", "Lifted, no brake"} <= names
         assert len(fig.layout.shapes) >= 2

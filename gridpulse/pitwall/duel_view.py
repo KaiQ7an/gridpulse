@@ -21,7 +21,7 @@ def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "due
         return
 
     dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
-    components.html(duel_player_html(duel, dark=dark), height=515)
+    components.html(duel_player_html(duel, dark=dark), height=645)
     if duel["caveats"]:
         st.caption("Animation note · " + " ".join(duel["caveats"]))
 
