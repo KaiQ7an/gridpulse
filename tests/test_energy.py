@@ -121,6 +121,7 @@ def test_gear_traces_use_discrete_steps_and_energy_overlays_annotate_charts():
         "X": np.arange(8) * 40.0,
         "Y": np.zeros(8),
     })
+    tel["Brake"] = pd.Series([False] * 8, dtype="boolean")
     lap = DriverLap("VER", "Red Bull", pd.Timedelta(seconds=3.5),
                     (pd.Timedelta(seconds=1), pd.Timedelta(seconds=1), pd.Timedelta(seconds=1.5)),
                     "SOFT", 1, 1, tel, "#3671C6")
@@ -135,6 +136,18 @@ def test_gear_traces_use_discrete_steps_and_energy_overlays_annotate_charts():
     for fig in (main_fig, raw_fig):
         gear_shapes = [trace.line.shape for trace in fig.data if trace.hovertemplate and "gear " in trace.hovertemplate]
         assert gear_shapes and set(gear_shapes) == {"hv"}
+        brake_traces = [trace for trace in fig.data if trace.hovertemplate and trace.yaxis in ("y3", "y4")
+                        and "%" in trace.hovertemplate and "Throttle" not in (trace.yaxis or "")]
+        assert not any(trace.type == "bar" for trace in fig.data)
+        assert len(brake_traces) >= 2
         names = {trace.name for trace in fig.data}
         assert {"Speed loss (full throttle)", "Lifted, no brake"} <= names
         assert len(fig.layout.shapes) >= 2
+
+    tel_na = tel.copy()
+    tel_na["Brake"] = pd.Series([False, True, pd.NA, True, False, False, False, False], dtype="boolean")
+    raw_na = raw_telemetry_figure(OnboardData("2026 Test", "Qualifying",
+                                              DriverLap("VER", "Red Bull", pd.Timedelta(seconds=3.5),
+                                                        lap.sectors, "SOFT", 1, 1, tel_na, "#3671C6"),
+                                              other, data.corners, 0.0))
+    assert any(trace.type == "scatter" for trace in raw_na.data)
