@@ -116,7 +116,8 @@ def fastest_lap(session, driver: str, lap_number: int | None = None) -> DriverLa
         compound=lap["Compound"] if isinstance(lap["Compound"], str) else "UNKNOWN",
         tyre_life=lap["TyreLife"],
         lap_number=int(lap["LapNumber"]),
-        telemetry=pd.DataFrame(tel[["Time", "Distance", "Speed", "Throttle", "Brake", "nGear", "DRS", "X", "Y"]]),
+        telemetry=pd.DataFrame(tel[["Time", "Distance", "Speed", "Throttle", "Brake", "nGear", "DRS", "X", "Y",
+                                    *(["Z"] if "Z" in tel else [])]]),
         team_color=team_color(color),
     )
 

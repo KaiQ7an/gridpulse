@@ -10,6 +10,7 @@ from gridpulse.onboard.data import DriverLap, OnboardData
 from gridpulse.onboard.duel import build_track_duel, duel_player_html, render_duel_gif
 from gridpulse.pitwall import charts, quali_page
 from gridpulse.quali.data import QualiData
+from gridpulse.sources import openf1
 
 
 def _circle_lap(driver: str, duration: float, color: str = "#3671C6") -> DriverLap:
@@ -24,6 +25,7 @@ def _circle_lap(driver: str, duration: float, color: str = "#3671C6") -> DriverL
         "nGear": np.full(121, 6),
         "X": 1000 * np.cos(angle),
         "Y": 1000 * np.sin(angle),
+        "Z": 50 * np.sin(angle),
     })
     return DriverLap(driver, "Team", pd.Timedelta(seconds=duration),
                      (pd.Timedelta(seconds=duration / 3),) * 3, "SOFT", 1, 1, tel, color)
@@ -38,12 +40,14 @@ def test_build_duel_player_and_gif_export():
     assert duel is not None
     assert len(duel["times"]) == 40
     assert duel["gaps"][-1] > 1.0  # VER finished faster -> positive lead
-    assert len(duel["world_track"]) > 20 and len(duel["ref"]["mx"]) == 40 and len(duel["ref"]["heading"]) == 40
+    assert len(duel["world_track"]) > 20 and len(duel["world_track"][0]) == 3
+    assert len(duel["ref"]["mx"]) == 40 and len(duel["ref"]["mz"]) == 40 and len(duel["ref"]["s"]) == 40
+    assert len(duel["ref"]["heading"]) == 40 and np.ptp(duel["ref"]["mz"]) > 0
     step_spd = np.hypot(np.diff(duel["ref"]["mx"]), np.diff(duel["ref"]["my"])) / np.diff(duel["times"]) * 3.6
     assert np.diff(step_spd[:-1]).max() < 20  # smooth constant-speed lap must not surge or brake wildly
     html_doc = duel_player_html(duel, dark=True)
     assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
-    assert "Chase Cam" in html_doc and "Full Map" in html_doc
+    assert "3D Chase" in html_doc and "2D Chase" in html_doc and "Full Map" in html_doc
     gif_bytes = render_duel_gif(duel, max_frames=12)
     img = Image.open(io.BytesIO(gif_bytes))
     assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12
@@ -123,3 +127,14 @@ def test_duel_view_and_quali_duel_selection_render_cleanly(monkeypatch):
     assert q_at.selectbox(key="q_duel_a").value == "VER"
     assert q_at.selectbox(key="q_duel_b").value == "PER"
     assert any(c.key == "chart_progression" for c in q_at.get("plotly_chart"))
+
+
+def test_openf1_lap_telemetry_preserves_z_elevation(monkeypatch):
+    def ts(sec: float) -> str:
+        return (pd.Timestamp("2026-12-01T00:00:00Z") + pd.Timedelta(seconds=sec)).isoformat()
+
+    car = [{"date": ts(t), "speed": 220, "throttle": 100, "brake": 0, "n_gear": 6, "drs": 0} for t in [0, 0.2, 0.4]]
+    loc = [{"date": ts(t), "x": t * 100, "y": t * 20, "z": -150 + t * 30} for t in [0, 0.2, 0.4]]
+    monkeypatch.setattr(openf1, "get", lambda endpoint, **kw: car if endpoint == "car_data" else loc)
+    telemetry = openf1.lap_telemetry(1, 1, ts(0), 1)
+    assert "Z" in telemetry.columns and telemetry["Z"].notna().all()

@@ -759,7 +759,8 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
     car = car.drop_duplicates("t", keep="last")
     loc = loc.drop_duplicates("t", keep="last")
     loc = loc.rename(columns={"t": "position_time"})
-    tel = pd.merge_asof(car.sort_values("t"), loc[["position_time", "x", "y"]].sort_values("position_time"),
+    loc_cols = ["position_time", "x", "y", *(["z"] if "z" in loc else [])]
+    tel = pd.merge_asof(car.sort_values("t"), loc[loc_cols].sort_values("position_time"),
                         left_on="t", right_on="position_time", direction="nearest",
                         tolerance=pd.Timedelta(seconds=0.5))
     tel = tel[(tel["t"] >= t0) & (tel["t"] <= t0 + pd.Timedelta(seconds=duration_s))]
@@ -768,20 +769,21 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
     secs = (tel["t"] - t0).dt.total_seconds().to_numpy()
     speed_ms = tel["speed"].to_numpy(dtype=float) / 3.6
     dist = np.concatenate([[0.0], np.cumsum(np.diff(secs) * (speed_ms[1:] + speed_ms[:-1]) / 2)])
-    return pd.DataFrame(
-        {
-            "Time": pd.to_timedelta(secs, unit="s"),
-            "Distance": dist,
-            "Speed": tel["speed"].astype(float).to_numpy(),
-            "Throttle": tel["throttle"].astype(float).to_numpy(),
-            "Brake": pd.array([bool(value > 0) if pd.notna(value) else pd.NA for value in tel["brake"]], dtype="boolean"),
-            "nGear": tel["n_gear"].astype(float).to_numpy(),
-            "DRS": tel["drs"].to_numpy(),
-            "X": tel["x"].astype(float).to_numpy(),
-            "Y": tel["y"].astype(float).to_numpy(),
-            "PositionOffsetS": (tel["t"] - tel["position_time"]).dt.total_seconds().abs().to_numpy(),
-        }
-    )
+    frame = {
+        "Time": pd.to_timedelta(secs, unit="s"),
+        "Distance": dist,
+        "Speed": tel["speed"].astype(float).to_numpy(),
+        "Throttle": tel["throttle"].astype(float).to_numpy(),
+        "Brake": pd.array([bool(value > 0) if pd.notna(value) else pd.NA for value in tel["brake"]], dtype="boolean"),
+        "nGear": tel["n_gear"].astype(float).to_numpy(),
+        "DRS": tel["drs"].to_numpy(),
+        "X": tel["x"].astype(float).to_numpy(),
+        "Y": tel["y"].astype(float).to_numpy(),
+        "PositionOffsetS": (tel["t"] - tel["position_time"]).dt.total_seconds().abs().to_numpy(),
+    }
+    if "z" in tel:
+        frame["Z"] = tel["z"].astype(float).to_numpy()
+    return pd.DataFrame(frame)
 
 
 def _circuit(circuit_key: int, year: int) -> dict:
