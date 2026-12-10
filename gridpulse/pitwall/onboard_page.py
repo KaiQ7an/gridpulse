@@ -99,6 +99,9 @@ def telemetry_export(data: OnboardData) -> str:
     """Observed samples on each lap's own clock; never export interpolated controls as raw data."""
     frames = []
     channels = ["Distance", "Speed", "Throttle", "Brake", "nGear", "DRS", "X", "Y"]
+    has_drs = any("DRS" in lap.telemetry and lap.telemetry["DRS"].notna().any() for lap in (data.ref, data.other))
+    if not has_drs:
+        channels.remove("DRS")
     for role, lap in (("Reference", data.ref), ("Comparison", data.other)):
         frame = lap.telemetry.reindex(columns=channels).copy()
         time = lap.telemetry["Time"]
@@ -146,6 +149,28 @@ def comparison_actions(data: OnboardData, year: int, round_number: int, kind: st
     st.caption("CSV: original samples on each lap's elapsed clock; blanks mean unavailable. "
                "Speed in km/h, distance in m, elapsed time in s; brake is on/off. "
                "Gear transitions step between observed discrete samples.")
+
+
+def _sector_summary(data: OnboardData, a: str, b: str, *, corners: pd.DataFrame | None = None,
+                    mini_wins: tuple[int, int] | None = None) -> None:
+    gap = (data.other.lap_time - data.ref.lap_time).total_seconds()
+    sector_gaps = [
+        (o - r).total_seconds() if pd.notna(o) and pd.notna(r) else float("nan")
+        for r, o in zip(data.ref.sectors, data.other.sectors)
+    ]
+    if pd.notna(gap):
+        ui.insight(summarise(a, b, gap, sector_gaps, corners if corners is not None else pd.DataFrame()))
+    sector_stats = [
+        ui.stat(f"Sector {n + 1}",
+                f"{a if data.ref.sectors[n] <= data.other.sectors[n] else b}",
+                small=f"by {abs((data.other.sectors[n] - data.ref.sectors[n]).total_seconds()):.3f}")
+        for n in range(3)
+        if pd.notna(data.ref.sectors[n]) and pd.notna(data.other.sectors[n])
+    ]
+    if mini_wins is not None:
+        sector_stats.append(ui.stat("Mini-sectors", f"{a} {mini_wins[0]} · {b} {mini_wins[1]}"))
+    if sector_stats:
+        ui.strip(sector_stats)
 
 
 def render() -> None:
@@ -281,8 +306,9 @@ def render() -> None:
     issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
               for issue in comparison_issues(lap.telemetry)]
     if issues:
-        st.warning("Telemetry has gaps or uncertain positions. Showing available controls by elapsed lap time; "
-                   "GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
+        _sector_summary(data, a, b)
+        st.warning("Telemetry has gaps or uncertain positions. Showing official sectors and available controls "
+                   "by elapsed lap time; GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
         with st.expander("Data quality details"):
             for issue in issues:
                 st.caption(issue)
@@ -295,25 +321,8 @@ def render() -> None:
     aligned = align(data.ref.telemetry, data.other.telemetry)
     sectors = minisectors(aligned)
     corners = corner_speeds(data.ref.telemetry, data.other.telemetry, data.corners)
-    gap = (data.other.lap_time - data.ref.lap_time).total_seconds()
-    sector_gaps = [
-        (o - r).total_seconds() if pd.notna(o) and pd.notna(r) else float("nan")
-        for r, o in zip(data.ref.sectors, data.other.sectors)
-    ]
-    ui.insight(summarise(a, b, gap, sector_gaps, corners))
-
     won = int((sectors["Faster"] == "ref").sum())
-    sector_stats = [
-        ui.stat(f"Sector {n + 1}",
-                f"{a if data.ref.sectors[n] <= data.other.sectors[n] else b}",
-                small=f"by {abs((data.other.sectors[n] - data.ref.sectors[n]).total_seconds()):.3f}")
-        for n in range(3)
-        if pd.notna(data.ref.sectors[n]) and pd.notna(data.other.sectors[n])
-    ]
-    ui.strip([
-        *sector_stats,
-        ui.stat("Mini-sectors", f"{a} {won} · {b} {len(sectors) - won}"),
-    ])
+    _sector_summary(data, a, b, corners=corners, mini_wins=(won, len(sectors) - won))
 
     marks = sector_distances(data.ref.telemetry, data.ref.sectors)
     lap_len = float(aligned["Distance"].max())

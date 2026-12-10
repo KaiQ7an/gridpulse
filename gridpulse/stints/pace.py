@@ -72,6 +72,18 @@ def add_fuel_corrected_time(
     return laps
 
 
+def add_trend_corrected_time(
+    laps: pd.DataFrame,
+    total_laps: int,
+    trend: float,
+) -> pd.DataFrame:
+    """Adjust lap times by a field-fitted lap-number trend (negative = faster as fuel burns and track rubbers in)."""
+    laps = laps.copy()
+    laps_remaining = total_laps - laps["LapNumber"]
+    laps["LapTimeTrendCorr"] = laps["LapTime"] + laps_remaining * trend
+    return laps
+
+
 def stint_degradation(laps: pd.DataFrame, time_col: str = "LapTimeFuelCorr") -> pd.DataFrame:
     """Fit a straight line of lap time vs tyre age for every stint.
 

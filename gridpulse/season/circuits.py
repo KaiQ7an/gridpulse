@@ -15,14 +15,16 @@ from gridpulse.pitwall.data import race_distance
 from gridpulse.pitwall.events import fastest_lap_candidates
 from gridpulse.pitwall.timing import neutralised_periods
 from gridpulse.season.data import _colors, _results
+from gridpulse.stints.pace import clean_race_laps
 from gridpulse.undercut.analysis import pit_stops
+from gridpulse.undercut.window import DRY, fit_tyre_model
 
 COMPOUND_LETTER = {"SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W"}
 
 YEAR_COLUMNS = ["Year", "Round", "Event", "Location", "Scheduled", "Laps", "Winner", "WinnerColor", "WinnerGrid",
                 "Pole", "PoleColor", "PoleTime", "Fastest", "FastestColor", "FastestTime", "SafetyCars", "VSCs",
                 "RedFlags", "Wet", "Finishers", "Retirements", "Stops", "WinnerTyres", "CommonTyres", "CommonShare",
-                "PitLoss", "PitLossVsc"]
+                "PitLoss", "PitLossVsc", "StintDeg"]
 
 
 def slug(location: str) -> str:
@@ -66,6 +68,21 @@ def circuit_years(races: pd.DataFrame, circuit: int) -> pd.DataFrame:
         if parts is not None:
             rows.append(_year(parts, r))
     return pd.DataFrame(rows, columns=YEAR_COLUMNS)
+
+
+def _measured_tyre_wear(laps: pd.DataFrame) -> float:
+    clean = clean_race_laps(laps)
+    clean = clean[clean["Compound"].isin(DRY)]
+    if len(clean) < 10:
+        return np.nan
+    model = fit_tyre_model(clean)
+    measured = [(model.deg[c], model.sample_counts.get(c, 0))
+                for c in DRY
+                if c in model.deg_measured and model.wear_information.get(c, 0) >= 0.5 and model.sample_counts.get(c, 0) > 0]
+    if not measured:
+        return np.nan
+    total = sum(weight for _, weight in measured)
+    return round(sum(val * weight for val, weight in measured) / total, 3)
 
 
 def _year(parts: dict, r) -> dict:
@@ -116,6 +133,7 @@ def _year(parts: dict, r) -> dict:
         "Stops": per_driver.value_counts().sort_index().to_dict(),
         "WinnerTyres": tyres.get(winner["Driver"], ""), "CommonTyres": common, "CommonShare": share,
         "PitLoss": loss.get("normal"), "PitLossVsc": loss.get("vsc"),
+        "StintDeg": _measured_tyre_wear(laps),
     }
 
 

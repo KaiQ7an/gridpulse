@@ -14,7 +14,7 @@ from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
 from gridpulse.pitwall.timing import stint_timeline
 from gridpulse.radio import transcribe, translate
-from gridpulse.stints.pace import stint_degradation
+from gridpulse.stints.pace import add_trend_corrected_time, stint_degradation
 from gridpulse.undercut.analysis import (
     ordinary_stationary_times,
     pair_gap,
@@ -26,6 +26,7 @@ from gridpulse.undercut.charts import battle_chart, pit_loss_chart
 from gridpulse.undercut.window import (
     DRY,
     MODEL_Z,
+    fit_tyre_model,
     lap_coefficients,
     laps_to_catch,
     stay_out_time,
@@ -74,9 +75,26 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
         key="chart_stints",
     )
     ui.label("Stint pace trend")
-    clean = race.clean_through(lap)
-    clean = clean[clean["Driver"].isin(focus)]
-    deg = stint_degradation(clean)
+    race_clean = race.clean_through(lap)
+    clean = race_clean[race_clean["Driver"].isin(focus)]
+    dry_field = race_clean[race_clean["Compound"].isin(DRY)]
+    field_model = fit_tyre_model(dry_field) if len(dry_field) >= 10 else None
+    separated = (field_model is not None and not field_model.prior_only
+                 and any(c in field_model.deg_measured and field_model.wear_information.get(c, 0) >= 0.5
+                         for c in DRY))
+    use_field_trend = False
+    if separated:
+        use_field_trend = st.toggle(
+            "Separate track evolution (mixed-age field fit)",
+            value=True,
+            key="tyres_sep_trend",
+            help="Adjusts stint slopes using the field-wide fuel + track evolution trend across overlapping tyre ages.",
+        )
+    if use_field_trend and field_model is not None:
+        deg = stint_degradation(add_trend_corrected_time(clean, race.total_laps, field_model.trend),
+                                time_col="LapTimeTrendCorr")
+    else:
+        deg = stint_degradation(clean)
     if deg.empty:
         if tower.loc[tower['Driver'].isin(focus), 'Compound'].isin(DRY).any():
             ui.label("Typical wear reference · not measured")
@@ -86,8 +104,13 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
         else:
             ui.note("No measured dry-tyre stint yet. The typical slick-tyre reference does not model wet tyres.")
     else:
-        ui.note("Fuel-corrected pace slope for the focus drivers. Track evolution, traffic and energy strategy "
-                "can affect this trend; it is not an isolated measurement of physical tyre wear.")
+        if use_field_trend and field_model is not None:
+            ui.note(f"Pace slope after subtracting the field-fitted lap trend ({abs(field_model.trend):.3f} s/lap "
+                    "fuel burn + track evolution across overlapping tyre ages), rather than fixed 0.060 s/lap fuel only. "
+                    "Traffic and energy strategy can still affect individual stints.")
+        else:
+            ui.note("Fuel-corrected pace slope for the focus drivers. Track evolution, traffic and energy strategy "
+                    "can affect this trend; it is not an isolated measurement of physical tyre wear.")
         st.plotly_chart(charts.readable(charts.degradation_chart(deg), race.full_names), width="stretch", key="chart_deg")
 
 

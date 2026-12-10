@@ -124,11 +124,12 @@ def test_event_click_pauses_and_jumps_but_cannot_bypass_spoiler_mode(monkeypatch
 
 def test_circuit_comparison_uses_weighted_stops_and_explicit_coverage():
     years = pd.DataFrame({"Year": [2024, 2025], "SafetyCars": [0, 2], "PitLoss": [20, 24],
-                          "Stops": [{1: 2, 2: 2}, {2: 6}]})
+                          "Stops": [{1: 2, 2: 2}, {2: 6}], "StintDeg": [0.05, 0.07]})
     result = saved_summary(years)
     assert result["Saved races"] == 2 and result["Coverage"] == "2024, 2025"
     assert result["Stops per finisher"] == pytest.approx(1.8)
     assert result["SC races (%)"] == 50 and result["Typical pit loss (s)"] == 22
+    assert result["Tyre wear (s/lap)"] == pytest.approx(0.06)
     assert comparison_slugs("monza,bogus,suzuka,monza,spa-francorchamps,imola") == ["monza", "suzuka", "spa-francorchamps"]
     table = comparison_table([circuit_fact("monza"), circuit_fact("suzuka")], {})
     assert table["Length (km)"].notna().all() and table["SC races (%)"].isna().all()
@@ -141,8 +142,9 @@ def test_circuit_comparison_link_and_metrics_render_offline(monkeypatch):
     at.run()
     assert not at.exception and at.multiselect(key="atlas_compared").value == ["monza", "suzuka"]
     at.multiselect(key="atlas_compared").set_value(["monza", "suzuka", "spa-francorchamps"]).run()
-    at.segmented_control(key="atlas_compare_metric").set_value("SC races (%)").run()
+    at.segmented_control(key="atlas_compare_metric").set_value("Tyre wear (s/lap)").run()
     assert not at.exception and at.query_params["compare"] == "monza,suzuka,spa-francorchamps"
+    assert at.query_params["metric"] == "tyre-wear"
     assert len(at.dataframe[0].value.columns) == 3
 
 

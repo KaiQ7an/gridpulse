@@ -30,3 +30,4 @@ def test_a_circuit_year_by_year_from_the_saved_races(monkeypatch):
     assert years.loc[2025, "Winner"] == "VER" and years.loc[2025, "WinnerGrid"] == 1
     assert years.loc[2025, "Pole"] == "VER" and round(years.loc[2025, "PoleTime"], 3) == 78.792
     assert years.loc[2025, "Stops"] == {1: 18}  # every finisher stopped once
+    assert "StintDeg" in years.columns and years["StintDeg"].notna().any()

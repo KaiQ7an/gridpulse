@@ -22,7 +22,8 @@ from gridpulse.season.tours import corner_label, corner_tour
 
 NEW_RULES = 2026  # the year the cars changed: lap times before it aren't comparable
 COMPARE_METRICS = {"length": "Length (km)", "pit-loss": "Typical pit loss (s)",
-                   "safety-cars": "SC races (%)", "stops": "Stops per finisher"}
+                   "safety-cars": "SC races (%)", "stops": "Stops per finisher",
+                   "tyre-wear": "Tyre wear (s/lap)"}
 
 
 def cached_races() -> pd.DataFrame:
@@ -167,10 +168,11 @@ def render_comparison() -> None:
     else:
         colors = dict(zip(data["Circuit"], palette))
         coverage = valid["Coverage"] if metric != "Length (km)" else ["Circuit reference layout"] * len(valid)
+        fmt = ".3f" if metric == "Tyre wear (s/lap)" else ".2f"
         fig = go.Figure(go.Bar(x=valid[metric], y=valid["Circuit"], orientation="h",
                                marker_color=[colors[c] for c in valid["Circuit"]], customdata=coverage,
-                               text=valid[metric].map(lambda x: f"{x:.2f}"), textposition="auto",
-                               hovertemplate="<b>%{y}</b><br>" + metric + ": %{x:.2f}<br>%{customdata}<extra></extra>"))
+                               text=valid[metric].map(lambda x: f"{x:{fmt}}"), textposition="auto",
+                               hovertemplate="<b>%{y}</b><br>" + metric + f": %{{x:{fmt}}}<br>%{{customdata}}<extra></extra>"))
         zeros = valid[valid[metric].eq(0)]
         if not zeros.empty:
             fig.add_trace(go.Scatter(x=zeros[metric], y=zeros["Circuit"], mode="markers+text",
@@ -435,6 +437,9 @@ def strip(years: pd.DataFrame) -> None:
         vsc = f"{latest['PitLossVsc']:.0f} s under VSC" if pd.notna(latest["PitLossVsc"]) else ""
         stats.append(ui.stat("Pit stop costs", f"{latest['PitLoss']:.0f} s", small=vsc,
                              tip="Time lost to a stop against staying out, from MultiViewer"))
+    if "StintDeg" in years and (wear := years["StintDeg"].dropna()).any():
+        stats.append(ui.stat("Measured tyre wear", f"{wear.median():.3f} s/lap", small="track-trend separated",
+                             tip="Mixed-age clean-lap fit across dry compounds where wear exceeded the prior"))
     stats += [
         ui.stat("Won from pole", f"{int((years['WinnerGrid'] == 1).sum())} of {int(known_grid.sum())}",
                 small=f"grid unknown in {int((~known_grid).sum())}" if not known_grid.all() else "",

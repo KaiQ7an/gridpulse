@@ -89,6 +89,13 @@ def _add_energy_overlays(fig: go.Figure, data: OnboardData, *, x_axis: str,
                       row=throttle_row, col=1)
 
 
+def _add_sector_lines(fig: go.Figure, marks, *, prefix: str = "") -> None:
+    for n, x in enumerate(marks, start=1):
+        fig.add_vline(x=x, line=dict(color=SECTOR_LINE, width=1.2))
+        fig.add_annotation(x=x, y=0.5, yref="y domain", text=f"{prefix}S{n} | S{n + 1}", showarrow=False,
+                           yanchor="middle", xanchor="left", xshift=4, font=dict(size=9, color=MUTED))
+
+
 def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) -> go.Figure:
     """Controls by each lap's elapsed time; gaps are never connected or spatially aligned."""
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.035,
@@ -118,6 +125,9 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
                              row=row, col=1)
     if energy_overlays:
         _add_energy_overlays(fig, data, x_axis="S", speed_row=1, throttle_row=2)
+    s1, s2 = data.ref.sectors[:2]
+    if pd.notna(s1) and pd.notna(s2):
+        _add_sector_lines(fig, [s1.total_seconds(), (s1 + s2).total_seconds()], prefix="Ref ")
     fig.update_xaxes(title_text="Elapsed lap time (s) · no position alignment", row=4, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=4, col=1)
     fig.update_layout(height=620, barmode="overlay", hovermode="x unified", margin=dict(l=10, r=10, t=35, b=10),
@@ -194,10 +204,7 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
         fig.add_vline(x=c["Distance"], line=dict(color=CORNER_LINE, width=1, dash="dot"))
         fig.add_annotation(x=c["Distance"], y=1, yref="y2 domain", text=f"{int(c['Number'])}{c.get('Letter') or ''}",
                            showarrow=False, yanchor="bottom", font=dict(size=9, color=MUTED))
-    for n, x in enumerate(sector_marks, start=1):
-        fig.add_vline(x=x, line=dict(color=SECTOR_LINE, width=1.2))
-        fig.add_annotation(x=x, y=0.5, yref="y domain", text=f"S{n} | S{n + 1}", showarrow=False, yanchor="middle",
-                           xanchor="left", xshift=4, font=dict(size=9, color=MUTED))
+    _add_sector_lines(fig, sector_marks)
 
     titles = ["Gap (s)", "Speed (km/h)", "Throttle (%)", "Brake", "Gear"]
     for row, title in enumerate(titles, start=1):

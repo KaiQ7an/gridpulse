@@ -40,9 +40,25 @@ def test_quality_fallback_renders_available_traces_without_spatial_conclusions(m
     page = AppTest.from_string("from gridpulse.pitwall.onboard_page import render\nrender()", default_timeout=30)
     page.query_params.update(year="2026", round="1", session="R", drivers="VER,PER")
     page.run()
-    assert not page.exception and any("Showing available controls" in w.value for w in page.warning)
+    assert any("Showing official sectors" in w.value for w in page.warning)
     assert any(c.key == "ob_tel_raw" for c in page.get("plotly_chart"))
     assert not any(c.key == "ob_map" for c in page.get("plotly_chart"))
+    markup = "".join(h.proto.body for h in page.get("html"))
+    assert "Sector 1" in markup and "quicker than" in markup
+
+
+def test_raw_figure_shows_sectors_and_export_drops_empty_drs():
+    from io import StringIO
+
+    from gridpulse.onboard.charts import raw_telemetry_figure
+
+    data = LapWeekend().compare("VER", "VER", 10, 12)
+    data.ref.telemetry["DRS"] = float("nan")
+    data.other.telemetry["DRS"] = float("nan")
+    raw = raw_telemetry_figure(data)
+    assert any("S1 | S2" in (a.text or "") for a in raw.layout.annotations)
+    exported = pd.read_csv(StringIO(onboard_page.telemetry_export(data)))
+    assert "DRS" not in exported.columns
 
 
 def test_load_session_converts_auth_prompt_or_error_to_timing_unavailable(monkeypatch):
