@@ -511,8 +511,8 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     if(fill){{ctx.fillStyle=fill;ctx.fill();}}
     if(stroke){{ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke();}}
   }}
-  function carFaces3D(mx,my,mz,ang,car,braking,isRef){{
-    const col=car.color,dark=shadeHex(col,-55),hi=shadeHex(col,30),tcol=car.tyre_color;
+  function carFaces3D(mx,my,mz,ang,steer,car,braking,spd,isRef){{
+    const col=car.color,dark=shadeHex(col,-58),mid=shadeHex(col,-20),hi=shadeHex(col,34),tcol=car.tyre_color;
     const ca=Math.cos(ang),sa=Math.sin(ang);
     const Wpt=(fwd,lat,up)=>[mx+fwd*ca-lat*sa,my+fwd*sa+lat*ca,mz+up];
     const faces=[];
@@ -523,37 +523,115 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
       faces.push({{pts:[Wpt(f0,l0,u0),Wpt(f0,l1,u0),Wpt(f0,l1,u1),Wpt(f0,l0,u1)],c:backC}});
       faces.push({{pts:[Wpt(f1,l0,u0),Wpt(f1,l1,u0),Wpt(f1,l1,u1),Wpt(f1,l0,u1)],c:backC}});
     }};
-    // Ground shadow
-    faces.push({{pts:[Wpt(-2.8,-1.25,0.03),Wpt(2.8,-1.25,0.03),Wpt(2.8,1.25,0.03),Wpt(-2.8,1.25,0.03)],c:"rgba(0,0,0,0.48)"}});
-    // Carbon floor & rear diffuser
-    box(-2.35,1.5,-0.92,0.92,0.06,0.12,"#0F131A","#090C11","#181E29");
-    box(-2.65,-2.1,-0.55,0.55,0.08,0.28,"#181E29","#0F131A","#0A0D12");
-    // 4 Pirelli 3D tyres
-    [[-1.85,-1.05,-1.12,-0.62,0.02,0.68],[1.15,1.85,-1.08,-0.66,0.02,0.64],
-     [-1.85,-1.05,0.62,1.12,0.02,0.68],[1.15,1.85,0.66,1.08,0.02,0.64]].forEach(([f0,f1,l0,l1,u0,u1])=>{{
-      box(f0,f1,l0,l1,u0,u1,"#161920","#111318","#0B0D11");
-      const sl=(l0+l1)*0.5;
-      faces.push({{pts:[Wpt(f0+0.15,sl-0.06,u1+0.01),Wpt(f1-0.15,sl-0.06,u1+0.01),Wpt(f1-0.15,sl+0.06,u1+0.01),Wpt(f0+0.15,sl+0.06,u1+0.01)],c:tcol}});
+    // Tapered loft section between hull stations a and b
+    const loft=(a,b,topC,sideC,backC,frontC)=>{{
+      faces.push({{pts:[Wpt(a.f,-a.wt,a.u1),Wpt(b.f,-b.wt,b.u1),Wpt(b.f,b.wt,b.u1),Wpt(a.f,a.wt,a.u1)],c:topC}});
+      faces.push({{pts:[Wpt(a.f,-a.wb,a.u0),Wpt(b.f,-b.wb,b.u0),Wpt(b.f,-b.wt,b.u1),Wpt(a.f,-a.wt,a.u1)],c:sideC}});
+      faces.push({{pts:[Wpt(a.f,a.wb,a.u0),Wpt(b.f,b.wb,b.u0),Wpt(b.f,b.wt,b.u1),Wpt(a.f,a.wt,a.u1)],c:sideC}});
+      if(backC)faces.push({{pts:[Wpt(a.f,-a.wb,a.u0),Wpt(a.f,a.wb,a.u0),Wpt(a.f,a.wt,a.u1),Wpt(a.f,-a.wt,a.u1)],c:backC}});
+      if(frontC)faces.push({{pts:[Wpt(b.f,-b.wb,b.u0),Wpt(b.f,b.wb,b.u0),Wpt(b.f,b.wt,b.u1),Wpt(b.f,-b.wt,b.u1)],c:frontC}});
+    }};
+    // Underbody ground shadow & sculpted carbon floor plank with Venturi edge strakes
+    faces.push({{pts:[Wpt(-2.85,-1.28,0.03),Wpt(2.82,-1.28,0.03),Wpt(2.82,1.28,0.03),Wpt(-2.85,1.28,0.03)],c:"rgba(0,0,0,0.58)"}});
+    loft({{f:-2.42,wb:0.56,wt:0.54,u0:0.06,u1:0.11}},{{f:-1.65,wb:0.94,wt:0.92,u0:0.06,u1:0.11}},"#0D1118","#080B10","#161C26",null);
+    loft({{f:-1.65,wb:0.94,wt:0.92,u0:0.06,u1:0.11}},{{f:1.05,wb:0.92,wt:0.90,u0:0.06,u1:0.11}},"#0D1118","#080B10",null,null);
+    loft({{f:1.05,wb:0.92,wt:0.90,u0:0.06,u1:0.11}},{{f:1.68,wb:0.46,wt:0.44,u0:0.06,u1:0.11}},"#0D1118","#080B10",null,"#161C26");
+    // Floor edge aero wings & rear Venturi diffuser tunnels + strake fins
+    box(-1.60,0.75,-0.96,-0.91,0.10,0.16,mid,"#111827","#1E293B");
+    box(-1.60,0.75,0.91,0.96,0.10,0.16,mid,"#111827","#1E293B");
+    loft({{f:-2.70,wb:0.58,wt:0.48,u0:0.11,u1:0.32}},{{f:-2.15,wb:0.56,wt:0.52,u0:0.08,u1:0.22}},"#181F2C","#0F131A","#090C11",null);
+    [-0.36,0,0.36].forEach(sl=>{{
+      faces.push({{pts:[Wpt(-2.72,sl,0.08),Wpt(-2.25,sl,0.08),Wpt(-2.25,sl,0.28),Wpt(-2.72,sl,0.31)],c:"#283244"}});
     }});
-    // Sculpted sidepods & engine cover
-    box(-1.6,0.9,-0.72,0.72,0.14,0.48,hi,col,dark);
-    box(-2.05,0.65,-0.32,0.32,0.46,0.78,col,dark,dark);
-    // Shark fin
-    faces.push({{pts:[Wpt(-2.2,0,0.72),Wpt(-0.3,0,0.80),Wpt(-0.3,0,1.02),Wpt(-2.1,0,0.96)],c:dark}});
-    // Nose cone & front wing
-    box(0.65,2.55,-0.24,0.24,0.16,0.42,hi,col,col);
-    box(2.15,2.75,-1.12,1.12,0.10,0.24,col,dark,dark);
-    // Front wing endplates
-    box(2.10,2.75,-1.14,-1.06,0.10,0.42,hi,dark,dark);
-    box(2.10,2.75,1.06,1.14,0.10,0.42,hi,dark,dark);
-    // Driver helmet & halo
-    box(-0.15,0.28,-0.18,0.18,0.52,0.82,isRef?"#F8FAFC":"#CBD5E1","#94A3B8","#64748B");
-    box(-0.05,0.65,-0.22,0.22,0.82,0.88,"#1E293B","#0F172A","#0F172A");
-    // Rear wing mainplane, beam wing & endplates + glowing FIA tail light
-    box(-2.68,-2.18,-0.58,0.58,0.84,0.98,hi,col,dark);
-    box(-2.68,-2.18,-0.62,-0.54,0.32,1.02,col,dark,dark);
-    box(-2.68,-2.18,0.54,0.62,0.32,1.02,col,dark,dark);
-    box(-2.72,-2.60,-0.08,0.08,0.28,0.44,"#991B1B","#7F1D1D",braking?"#FF2424":"#7F1D1D");
+
+    // Double-wishbone carbon suspension arms connecting chassis/gearbox to hubs
+    [[-1.46,-0.94,0.40],[-1.46,0.94,0.40],[1.48,-0.90,0.36],[1.48,0.90,0.36]].forEach(([fx,ly,uz])=>{{
+      const sgn=ly>0?1:-1,inY=sgn*0.26;
+      faces.push({{pts:[Wpt(fx-0.14,inY,uz+0.04),Wpt(fx+0.14,inY,uz+0.04),Wpt(fx+0.04,ly,uz),Wpt(fx-0.04,ly,uz)],c:"#1E2533"}});
+      faces.push({{pts:[Wpt(fx-0.12,inY,uz-0.14),Wpt(fx+0.12,inY,uz-0.14),Wpt(fx+0.04,ly,uz-0.10),Wpt(fx-0.04,ly,uz-0.10)],c:"#111622"}});
+    }});
+
+    // 4 sculpted 3D tyres (front wheels visibly turn by steer angle; brake ducts glow orange when braking)
+    [[-1.46,-0.88,0.42,0.23,0.34,0],[-1.46,0.88,0.42,0.23,0.34,0],
+     [1.48,-0.86,0.38,0.20,0.32,steer],[1.48,0.86,0.38,0.20,0.32,steer]].forEach(([fx,ly,rx,hw,rz,whAng])=>{{
+      const wc=Math.cos(ang+whAng),ws=Math.sin(ang+whAng);
+      const Tpt=(df,dl,du)=>[mx+fx*ca-ly*sa+df*wc-dl*ws,my+fx*sa+ly*ca+df*ws+dl*wc,mz+rz+du];
+      const u0=-rz+0.02,u1=rz;
+      // Tyre tread crown + curved shoulders + sidewalls
+      faces.push({{pts:[Tpt(-rx*0.86,-hw,u1*0.84),Tpt(rx*0.86,-hw,u1*0.84),Tpt(rx*0.86,hw,u1*0.84),Tpt(-rx*0.86,hw,u1*0.84)],c:"#151922"}});
+      faces.push({{pts:[Tpt(-rx*0.62,-hw,u1),Tpt(rx*0.62,-hw,u1),Tpt(rx*0.62,hw,u1),Tpt(-rx*0.62,hw,u1)],c:"#1B202B"}});
+      faces.push({{pts:[Tpt(-rx,-hw,u0*0.6),Tpt(-rx*0.86,-hw,u1*0.84),Tpt(-rx*0.86,hw,u1*0.84),Tpt(-rx,hw,u0*0.6)],c:"#0D1016"}});
+      faces.push({{pts:[Tpt(rx,-hw,u0*0.6),Tpt(rx*0.86,-hw,u1*0.84),Tpt(rx*0.86,hw,u1*0.84),Tpt(rx,hw,u0*0.6)],c:"#0D1016"}});
+      faces.push({{pts:[Tpt(-rx*0.92,-hw,u0*0.5),Tpt(rx*0.92,-hw,u0*0.5),Tpt(rx*0.86,-hw,u1*0.84),Tpt(-rx*0.86,-hw,u1*0.84)],c:"#101319"}});
+      faces.push({{pts:[Tpt(-rx*0.92,hw,u0*0.5),Tpt(rx*0.92,hw,u0*0.5),Tpt(rx*0.86,hw,u1*0.84),Tpt(-rx*0.86,hw,u1*0.84)],c:"#101319"}});
+      // Pirelli compound stripe + outer rim/brake glow
+      faces.push({{pts:[Tpt(-rx*0.56,-0.04,u1+0.01),Tpt(rx*0.56,-0.04,u1+0.01),Tpt(rx*0.56,0.04,u1+0.01),Tpt(-rx*0.56,0.04,u1+0.01)],c:tcol}});
+      const outSide=ly>0?hw+0.01:-hw-0.01,inSide=ly>0?-hw-0.01:hw+0.01;
+      faces.push({{pts:[Tpt(-rx*0.42,outSide,-rz*0.42),Tpt(rx*0.42,outSide,-rz*0.42),Tpt(rx*0.42,outSide,rz*0.42),Tpt(-rx*0.42,outSide,rz*0.42)],c:braking?"#FF6B1A":"#1E293B"}});
+      if(braking){{
+        faces.push({{pts:[Tpt(-rx*0.36,inSide,-rz*0.36),Tpt(rx*0.36,inSide,-rz*0.36),Tpt(rx*0.36,inSide,rz*0.36),Tpt(-rx*0.36,inSide,rz*0.36)],c:"#FF5500"}});
+      }}
+    }});
+
+    // Sculpted coke-bottle sidepods (undercut + radiator inlets + cooling gills)
+    loft({{f:-2.05,wb:0.24,wt:0.18,u0:0.14,u1:0.50}},{{f:-1.10,wb:0.52,wt:0.42,u0:0.15,u1:0.52}},hi,col,dark,null);
+    loft({{f:-1.10,wb:0.52,wt:0.42,u0:0.15,u1:0.52}},{{f:0.45,wb:0.74,wt:0.68,u0:0.17,u1:0.52}},hi,col,null,null);
+    loft({{f:0.45,wb:0.74,wt:0.68,u0:0.17,u1:0.52}},{{f:1.00,wb:0.60,wt:0.56,u0:0.18,u1:0.48}},col,mid,null,"#0A0D14");
+    // Sidepod sponsor/livery accent band + dark cooling louvers
+    [-0.56,0.56].forEach(lat=>{{
+      const sgn=lat>0?1:-1;
+      faces.push({{pts:[Wpt(-0.85,sgn*0.50,0.44),Wpt(0.25,sgn*0.68,0.46),Wpt(0.25,sgn*0.64,0.52),Wpt(-0.85,sgn*0.44,0.50)],c:dark}});
+    }});
+
+    // Tapered engine cover spine & airbox + vertical shark fin
+    loft({{f:-2.15,wb:0.16,wt:0.08,u0:0.36,u1:0.58}},{{f:-0.45,wb:0.34,wt:0.18,u0:0.50,u1:0.84}},col,dark,dark,null);
+    loft({{f:-0.45,wb:0.34,wt:0.22,u0:0.50,u1:0.84}},{{f:0.15,wb:0.36,wt:0.26,u0:0.52,u1:0.88}},hi,col,null,"#090C11");
+    faces.push({{pts:[Wpt(-2.15,0,0.58),Wpt(-0.40,0,0.82),Wpt(-0.40,0,1.04),Wpt(-2.05,0,0.92)],c:dark}});
+    // Overhead FOM T-cam pod (black on ref car, yellow on teammate/other car)
+    box(-0.08,0.16,-0.16,0.16,0.90,0.97,isRef?"#1E293B":"#FACC15","#0F172A","#0F172A");
+    box(-0.02,0.08,-0.03,0.03,0.86,0.92,"#1E293B","#0F172A","#0F172A");
+
+    // Tapered monocoque, pointed nosecone & livery nose stripe
+    loft({{f:0.15,wb:0.36,wt:0.30,u0:0.18,u1:0.56}},{{f:1.25,wb:0.28,wt:0.24,u0:0.18,u1:0.48}},hi,col,null,null);
+    loft({{f:1.25,wb:0.28,wt:0.24,u0:0.18,u1:0.48}},{{f:2.62,wb:0.11,wt:0.08,u0:0.15,u1:0.26}},hi,col,null,dark);
+    faces.push({{pts:[Wpt(1.10,-0.06,0.50),Wpt(2.55,-0.04,0.27),Wpt(2.55,0.04,0.27),Wpt(1.10,0.06,0.50)],c:isRef?"#F8FAFC":hi}});
+
+    // Multi-element sculpted front wing + swept endplates + diveplanes
+    loft({{f:2.12,wb:1.14,wt:1.10,u0:0.09,u1:0.16}},{{f:2.74,wb:0.96,wt:0.94,u0:0.08,u1:0.13}},col,dark,dark,dark);
+    box(2.14,2.42,-1.08,1.08,0.16,0.23,hi,dark,dark);
+    box(2.10,2.74,-1.15,-1.07,0.09,0.40,hi,dark,dark);
+    box(2.10,2.74,1.07,1.15,0.09,0.40,hi,dark,dark);
+
+    // Recessed dark cockpit tub, contoured helmet + dark visor + V-shaped 3-point Halo + mirrors
+    faces.push({{pts:[Wpt(-0.22,-0.24,0.54),Wpt(0.65,-0.20,0.54),Wpt(0.65,0.20,0.54),Wpt(-0.22,0.24,0.54)],c:"#07090D"}});
+    const hCol=isRef?"#F8FAFC":"#E2E8F0",hStripe=isRef?hi:"#FACC15";
+    box(-0.14,0.22,-0.17,0.17,0.54,0.82,hCol,"#94A3B8","#64748B");
+    faces.push({{pts:[Wpt(-0.10,-0.08,0.83),Wpt(0.18,-0.06,0.83),Wpt(0.18,0.06,0.83),Wpt(-0.10,0.08,0.83)],c:hStripe}});
+    faces.push({{pts:[Wpt(0.16,-0.16,0.64),Wpt(0.24,-0.14,0.64),Wpt(0.24,0.14,0.64),Wpt(0.16,0.16,0.64)],c:"#090D16"}});
+    // Halo Y-arms + front pillar
+    faces.push({{pts:[Wpt(-0.08,-0.24,0.78),Wpt(0.66,-0.04,0.78),Wpt(0.66,0.04,0.78),Wpt(-0.08,-0.16,0.78)],c:"#1E293B"}});
+    faces.push({{pts:[Wpt(-0.08,0.16,0.78),Wpt(0.66,-0.04,0.78),Wpt(0.66,0.04,0.78),Wpt(-0.08,0.24,0.78)],c:"#1E293B"}});
+    box(0.58,0.70,-0.03,0.03,0.54,0.79,"#1E293B","#0F172A","#0F172A");
+    // Wing mirrors
+    box(0.45,0.58,-0.74,-0.56,0.52,0.58,col,dark,dark);
+    box(0.45,0.58,0.56,0.74,0.52,0.58,col,dark,dark);
+
+    // Rear wing: swan-neck DRS pillar, lower beam wing, central exhaust, slotted dual planes & scalloped endplates
+    const drsOpen=(!braking && spd>265);
+    box(-2.55,-2.15,-0.44,0.44,0.46,0.54,"#181E29","#0F131A","#0A0D12");
+    box(-2.22,-1.96,-0.04,0.04,0.48,0.92,"#1E293B","#0F172A","#0F172A");
+    box(-2.62,-2.22,-0.58,0.58,0.80,0.86,dark,dark,col);
+    box(-2.72,-2.42,-0.58,0.58,drsOpen?0.96:0.89,drsOpen?1.02:0.99,hi,col,drsOpen?hi:dark);
+    [-0.60,0.56].forEach(l0=>{{
+      box(-2.72,-2.16,l0,l0+0.05,0.34,1.03,col,dark,dark);
+      faces.push({{pts:[Wpt(-2.73,l0+0.025,0.52),Wpt(-2.73,l0+0.025,0.78),Wpt(-2.69,l0+0.025,0.78),Wpt(-2.69,l0+0.025,0.52)],c:braking?"#FF2424":"#7F1D1D"}});
+    }});
+    // Central exhaust pipe + FIA rain light + braking glow bloom
+    box(-2.66,-2.46,-0.07,0.07,0.38,0.48,"#334155","#1E293B","#090C11");
+    box(-2.74,-2.62,-0.06,0.06,0.24,0.38,"#991B1B","#7F1D1D",braking?"#FF2424":"#7F1D1D");
+    if(braking){{
+      faces.push({{pts:[Wpt(-2.78,-0.24,0.16),Wpt(-2.78,0.24,0.16),Wpt(-2.78,0.24,0.46),Wpt(-2.78,-0.24,0.46)],c:"rgba(255,36,36,0.34)"}});
+    }}
     return faces;
   }}
   function draw3D(W,H){{
@@ -644,18 +722,22 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     }});
 
     // Sort cars far-to-near and draw 3D Painter's-sorted meshes (ghost transparency when overlapping)
+    const angDiff=(a,b)=>Math.atan2(Math.sin(a-b),Math.cos(a-b));
     const rBrk=sampleAt(D.ref.brake,curT)>20,oBrk=sampleAt(D.other.brake,curT)>20;
+    const rSpd=sampleAt(D.ref.speed,curT),oSpd=sampleAt(D.other.speed,curT);
+    const rSteer=Math.max(-0.34,Math.min(0.34,angDiff(pathAtS(rs+9).ang,pRef.ang)*1.35));
+    const oSteer=Math.max(-0.34,Math.min(0.34,angDiff(pathAtS(os+9).ang,pOther.ang)*1.35));
     const dOtherCam=toCam(cam,pOther.mx,pOther.my,pOther.mz)[2];
     const dRefCam=toCam(cam,pRef.mx,pRef.my,pRef.mz)[2];
     const overlap=Math.abs(rs-os)<6.0;
     const list=[
-      {{car:D.other,p:pOther,brk:oBrk,isRef:false,dist:dOtherCam,alpha:overlap?0.62:1.0}},
-      {{car:D.ref,p:pRef,brk:rBrk,isRef:true,dist:dRefCam,alpha:1.0}}
+      {{car:D.other,p:pOther,steer:oSteer,brk:oBrk,spd:oSpd,isRef:false,dist:dOtherCam,alpha:overlap?0.62:1.0}},
+      {{car:D.ref,p:pRef,steer:rSteer,brk:rBrk,spd:rSpd,isRef:true,dist:dRefCam,alpha:1.0}}
     ].sort((a,b)=>b.dist-a.dist);
 
-    list.forEach(({{car,p,brk,isRef,dist,alpha}})=>{{
+    list.forEach(({{car,p,steer,brk,spd,isRef,dist,alpha}})=>{{
       if(dist<0.8 || dist>230)return;
-      const faces=carFaces3D(p.mx,p.my,p.mz,p.ang,car,brk,isRef).map(f=>{{
+      const faces=carFaces3D(p.mx,p.my,p.mz,p.ang,steer,car,brk,spd,isRef).map(f=>{{
         const cpts=f.pts.map(q=>toCam(cam,q[0],q[1],q[2]));
         const zAvg=cpts.reduce((s,v)=>s+v[2],0)/cpts.length;
         return {{cpts,c:f.c,z:zAvg}};
@@ -735,7 +817,14 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     ctx.fillStyle=isRef?"#F8FAFC":"#CBD5E1";ctx.beginPath();ctx.arc(0.05,0,0.21,0,Math.PI*2);ctx.fill();
     ctx.fillStyle="#0F172A";ctx.fillRect(0.14,-0.13,0.10,0.26);
     ctx.strokeStyle="#1E293B";ctx.lineWidth=0.14;ctx.beginPath();ctx.arc(0.12,0,0.38,-1.25,1.25);ctx.moveTo(0.50,0);ctx.lineTo(0.85,0);ctx.stroke();
+    // Sidepod cooling intake vents, nose stripe, wing mirrors & FOM T-cam pod
+    ctx.fillStyle="#0B0E14";ctx.fillRect(-0.55,-0.58,0.48,0.12);ctx.fillRect(-0.55,0.46,0.48,0.12);
+    ctx.fillStyle=isRef?"#F8FAFC":hiCol;ctx.fillRect(1.15,-0.05,1.30,0.10);
+    ctx.fillStyle=col;ctx.fillRect(0.46,-0.74,0.12,0.18);ctx.fillRect(0.46,0.56,0.12,0.18);
+    ctx.fillStyle=isRef?"#1E293B":"#FACC15";ctx.fillRect(-0.34,-0.16,0.12,0.32);
     ctx.fillStyle=darkCol;ctx.beginPath();ctx.roundRect(-2.72,-0.96,0.52,1.92,0.10);ctx.fill();
+    ctx.strokeStyle=hiCol;ctx.lineWidth=0.06;ctx.beginPath();ctx.moveTo(-2.54,-0.88);ctx.lineTo(-2.54,0.88);ctx.stroke();
+    if(braking){{ctx.fillStyle="rgba(255,36,36,0.35)";ctx.beginPath();ctx.arc(-2.78,0,0.48,0,Math.PI*2);ctx.fill();}}
     ctx.fillStyle=braking?"#FF1E1E":"#7F1D1D";ctx.beginPath();ctx.arc(-2.74,0,braking?0.24:0.14,0,Math.PI*2);ctx.fill();
     ctx.restore();
   }}
