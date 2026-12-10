@@ -15,7 +15,7 @@ from gridpulse.onboard.data import (
     teammate_of,
 )
 from gridpulse.onboard.quality import comparison_issues
-from gridpulse.pitwall import charts, driver_picker, energy_view, event_names, explain, ui
+from gridpulse.pitwall import charts, driver_picker, duel_view, energy_view, event_names, explain, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
 from gridpulse.pitwall.navigation import integer, select_season
 from gridpulse.pitwall.timing import format_lap_time
@@ -314,6 +314,9 @@ def render() -> None:
                 st.caption(issue)
         st.plotly_chart(charts.readable(raw_telemetry_figure(data, energy_overlays=show_energy), display_names),
                         width="stretch", key="ob_tel_raw")
+        with st.container(border=True, key="card-ob-duel"):
+            ui.label("Virtual track duel · Ghost-car replay")
+            duel_view.render(data, (a, b), key_prefix="ob_duel")
         if year == 2026:
             energy_view.render(data, (a, b))
         return
@@ -352,6 +355,10 @@ def render() -> None:
 
     if year == 2026:
         energy_view.render(data, (a, b))
+
+    with st.container(border=True, key="card-ob-duel"):
+        ui.label("Virtual track duel · Ghost-car replay")
+        duel_view.render(data, (a, b), key_prefix="ob_duel")
 
     left, right = st.columns([6, 5], gap="large")
     with left, st.container(border=True, key="card-map"):

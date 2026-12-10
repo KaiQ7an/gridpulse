@@ -95,8 +95,9 @@ def render() -> None:
         ui.label("Race by race")
         ui.note("Where each driver finished every Grand Prix; a cross for a retirement.")
         main = drivers.sort_values("Races", ascending=False)["Driver"].head(2).tolist()
-        st.plotly_chart(charts.team_results_chart(season.results, season.rounds, main, color), width="stretch",
-                        key="chart_team_results")
+        driver_names = dict(zip(drivers["Driver"], drivers["FullName"]))
+        st.plotly_chart(charts.readable(charts.team_results_chart(season.results, season.rounds, main, color), driver_names),
+                        width="stretch", key="chart_team_results")
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True, key="card-team-standings"):

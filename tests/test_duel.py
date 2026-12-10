@@ -1,0 +1,123 @@
+import io
+
+import numpy as np
+import pandas as pd
+from PIL import Image
+from streamlit.testing.v1 import AppTest
+from test_interactive_features import LapWeekend
+
+from gridpulse.onboard.data import DriverLap, OnboardData
+from gridpulse.onboard.duel import build_track_duel, duel_player_html, render_duel_gif
+from gridpulse.pitwall import charts, quali_page
+from gridpulse.quali.data import QualiData
+
+
+def _circle_lap(driver: str, duration: float, color: str = "#3671C6") -> DriverLap:
+    d = np.linspace(0, 3000, 121)
+    angle = d / 3000 * 2 * np.pi
+    tel = pd.DataFrame({
+        "Distance": d,
+        "Time": pd.to_timedelta(np.linspace(0, duration, 121), unit="s"),
+        "Speed": np.full(121, 220.0),
+        "Throttle": np.full(121, 100.0),
+        "Brake": pd.Series([False] * 100 + [True] * 21, dtype="boolean"),
+        "nGear": np.full(121, 6),
+        "X": 1000 * np.cos(angle),
+        "Y": 1000 * np.sin(angle),
+    })
+    return DriverLap(driver, "Team", pd.Timedelta(seconds=duration),
+                     (pd.Timedelta(seconds=duration / 3),) * 3, "SOFT", 1, 1, tel, color)
+
+
+def test_build_duel_player_and_gif_export():
+    corners = pd.DataFrame({"Number": [1, 2], "Letter": ["", ""], "Angle": [0, 180],
+                            "X": [0.0, 0.0], "Y": [1000.0, -1000.0], "Distance": [750.0, 2250.0]})
+    data = OnboardData("2026 Test GP", "Qualifying", _circle_lap("VER", 80.0),
+                       _circle_lap("NOR", 81.2, "#FF8000"), corners, 0.0)
+    duel = build_track_duel(data, n_frames=40, display_names=("Max VERSTAPPEN", "Lando NORRIS"))
+    assert duel is not None
+    assert len(duel["times"]) == 40
+    assert duel["gaps"][-1] > 1.0  # VER finished faster -> positive lead
+    assert len(duel["world_track"]) > 20 and len(duel["ref"]["mx"]) == 40 and len(duel["ref"]["heading"]) == 40
+    html_doc = duel_player_html(duel, dark=True)
+    assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
+    assert "Chase Cam" in html_doc and "Full Map" in html_doc
+    gif_bytes = render_duel_gif(duel, max_frames=12)
+    img = Image.open(io.BytesIO(gif_bytes))
+    assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12
+
+
+def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    ref = _circle_lap("VER", 80.0)
+    broken = _circle_lap("NOR", 81.0)
+    broken.telemetry["X"] = np.nan
+    assert build_track_duel(OnboardData("2026 Test", "Qualifying", ref, broken, corners, 0.0)) is None
+
+    minor_gap = _circle_lap("NOR", 81.0)
+    minor_gap.telemetry.loc[10, "X"] = np.nan  # 1 interpolated coordinate should still animate with caveat
+    duel = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, minor_gap, corners, 0.0))
+    assert duel is not None and duel["caveats"]
+
+
+def test_quali_progression_chart_plots_cutoffs_and_drivers():
+    results = pd.DataFrame({
+        "Position": [1, 2, 16],
+        "Driver": ["VER", "NOR", "STR"],
+        "Team": ["Red Bull", "McLaren", "Aston Martin"],
+        "Q1": [84.5, 84.7, 85.4],
+        "Q2": [84.1, 84.2, np.nan],
+        "Q3": [83.6, 83.8, np.nan],
+        "Out": ["", "", "Q1"],
+    })
+    fig = charts.quali_progression_chart(results, {"VER": "#3671C6", "NOR": "#FF8000", "STR": "#229971"}, ["VER", "NOR"])
+    assert len(fig.data) == 3
+    assert any("Q1 cut" in (a.text or "") for a in fig.layout.annotations)
+
+
+def test_duel_view_and_quali_duel_selection_render_cleanly(monkeypatch):
+    def render_duel_only(data):
+        from gridpulse.pitwall import duel_view
+
+        duel_view.render(data, ("Max VERSTAPPEN", "Sergio PEREZ"), key_prefix="t_duel")
+
+    at = AppTest.from_function(render_duel_only, args=(LapWeekend().compare("VER", "PER", 10, 11),),
+                               default_timeout=30).run()
+    assert not at.exception
+    at.button(key="t_duel_make_gif").click().run()
+    assert not at.exception and len(at.get("download_button")) == 1
+
+    q = QualiData(
+        name="2026 Test GP", event_name="Test Grand Prix", session_name="Qualifying",
+        year=2026, round_number=1, location="Testville", date=pd.Timestamp("2026-03-08"),
+        source="OpenF1",
+        results=pd.DataFrame({
+            "Position": [1, 2], "Driver": ["VER", "PER"], "Team": ["Red Bull", "Red Bull"],
+            "Q1": [84.5, 84.8], "Q2": [84.1, 84.4], "Q3": [83.7, 84.0], "Out": ["", ""],
+        }),
+        laps=pd.DataFrame({
+            "Driver": ["VER", "PER"], "LapNumber": [10, 11], "LapTime": [83.7, 84.0],
+            "S1": [27.0, 27.1], "S2": [28.0, 28.1], "S3": [28.7, 28.8],
+            "Minute": [50.0, 51.0], "Deleted": [False, False], "Compound": ["SOFT", "SOFT"],
+        }),
+        team_colors={"VER": "#3671C6", "PER": "#3671C6"},
+    )
+    monkeypatch.setenv("GRIDPULSE_OFFLINE", "0")
+    monkeypatch.setattr(quali_page, "cached_races", lambda year: pd.DataFrame(
+        [{"RoundNumber": 1, "EventName": "Test GP", "Location": "Testville", "EventFormat": "conventional"}]))
+    monkeypatch.setattr(quali_page, "cached_quali", lambda *args: q)
+    monkeypatch.setattr(quali_page, "_cached_duel_weekend", lambda *args: LapWeekend())
+    monkeypatch.setattr(quali_page, "_cached_duel_compare", lambda weekend, key, a, b: weekend.compare(a, b))
+
+    def render_quali():
+        from gridpulse.pitwall import quali_page
+
+        quali_page.render()
+
+    q_at = AppTest.from_function(render_quali, default_timeout=60)
+    q_at.session_state["q_year"] = 2026
+    q_at.run()
+    assert not q_at.exception
+    assert q_at.selectbox(key="q_duel_a").value == "VER"
+    assert q_at.selectbox(key="q_duel_b").value == "PER"
+    assert any(c.key == "chart_progression" for c in q_at.get("plotly_chart"))

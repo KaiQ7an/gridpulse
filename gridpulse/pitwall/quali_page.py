@@ -5,9 +5,10 @@ import streamlit as st
 
 from gridpulse import snapshots
 from gridpulse.drivers.profiles import profile as driver_profile
-from gridpulse.pitwall import charts, event_names, tables, ui
+from gridpulse.onboard.data import load_weekend
+from gridpulse.pitwall import charts, duel_view, event_names, tables, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import select_season
+from gridpulse.pitwall.navigation import select_season, url
 from gridpulse.quali.data import SESSIONS, QualiData, ideal_laps, load_quali
 from gridpulse.session import TimingUnavailable
 
@@ -24,6 +25,16 @@ def cached_quali(year: int, round_number: int, kind: str) -> QualiData:
 @st.cache_resource(show_spinner=False, max_entries=6)
 def _cached_quali(year: int, round_number: int, kind: str, revision: tuple) -> QualiData:
     return load_quali(year, round_number, kind)
+
+
+@st.cache_resource(show_spinner=False, max_entries=4)
+def _cached_duel_weekend(year: int, round_number: int, kind: str):
+    return load_weekend(year, round_number, kind)
+
+
+@st.cache_data(show_spinner=False, max_entries=16)
+def _cached_duel_compare(_weekend, key: tuple, ref: str, other: str):
+    return _weekend.compare(ref, other)
 
 
 def render() -> None:
@@ -79,14 +90,60 @@ def render() -> None:
         st.plotly_chart(charts.readable(charts.sector_gaps_chart(ideal, shown, dark), names), width="stretch", key="chart_sectors",
                         config={"displayModeBar": False})
 
-    with st.container(border=True, key="card-evolution"):
+    evo_col, prog_col = st.columns(2, gap="large")
+    with evo_col, st.container(border=True, key="card-evolution"):
         ui.label("Through the session")
         ui.note("Every valid push lap by when it was set: the track gets quicker as it rubbers in, and the "
                 "fastest laps come at the end of each part. The top three in team colours; deleted laps "
                 "are left out.")
         st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3]), names), width="stretch",
                         key="chart_evolution")
-    ui.note("To compare two drivers' laps corner by corner, open the Onboard page.")
+    with prog_col, st.container(border=True, key="card-progression"):
+        ui.label("Q1 → Q2 → Q3 progression")
+        ui.note("How drivers improved across parts against the Q1 and Q2 knockout cuts. Top five highlighted.")
+        st.plotly_chart(charts.readable(charts.quali_progression_chart(results, q.team_colors, order[:5]), names),
+                        width="stretch", key="chart_progression")
+
+    with st.container(border=True, key="card-quali-duel"):
+        ui.label("Virtual track duel · Ghost-car replay")
+        if len(order) < 2:
+            st.info("Fewer than two classified drivers in this session.")
+        else:
+            ss = st.session_state
+            duel_scope = (q.year, q.round_number, kind)
+            if ss.get("q_duel_scope") != duel_scope:
+                ss.q_duel_scope = duel_scope
+                ss.q_duel_a = order[0]
+                ss.q_duel_b = order[1]
+            if ss.get("q_duel_a") not in order:
+                ss.q_duel_a = order[0]
+            choices_b = [d for d in order if d != ss.q_duel_a]
+            if ss.get("q_duel_b") not in choices_b:
+                ss.q_duel_b = choices_b[0]
+
+            c1, c2, c3 = st.columns([3, 3, 2], vertical_alignment="bottom")
+            with c1:
+                a = st.selectbox("Driver 1", order, key="q_duel_a", format_func=names.get)
+            choices_b = [d for d in order if d != a]
+            if ss.get("q_duel_b") not in choices_b:
+                ss.q_duel_b = choices_b[0]
+            with c2:
+                b = st.selectbox("Driver 2", choices_b, key="q_duel_b", format_func=names.get)
+            with c3:
+                st.link_button("Full telemetry", url("onboard", year=q.year, round=q.round_number,
+                                                     session=kind, drivers=f"{a},{b}"),
+                               icon=":material/speed:", width="stretch")
+
+            if snapshots.offline():
+                ui.note("Ghost-car track animation requires live or cached OpenF1 lap telemetry (unavailable offline).")
+            else:
+                with st.spinner(f"Building virtual track duel for {names.get(a, a)} vs {names.get(b, b)}..."):
+                    try:
+                        weekend = _cached_duel_weekend(q.year, q.round_number, kind)
+                        duel_data = _cached_duel_compare(weekend, (q.year, q.round_number, kind), a, b)
+                        duel_view.render(duel_data, (names.get(a, a), names.get(b, b)), key_prefix="q_duel")
+                    except (TimingUnavailable, ValueError, Exception) as exc:
+                        st.info(f"Track duel telemetry unavailable for {names.get(a, a)} vs {names.get(b, b)}: {exc}")
 
 
 def strip(q: QualiData, ideal: pd.DataFrame) -> None:

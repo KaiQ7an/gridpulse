@@ -108,3 +108,16 @@ def test_driver_season_and_highlights():
     assert found["Hat-tricks"][0] == "1"
     assert found["Longest run in the points"] == ("3 races", "E1 to E3")
     assert found["Lowest finish"] == ("P4", "E2")
+
+
+def test_team_results_chart_uses_distinct_colors_and_breaks_across_dnfs():
+    from gridpulse.pitwall import charts
+
+    s = season_with([row(1, "ANT", "Mercedes", 2), row(1, "RUS", "Mercedes", 1),
+                     row(2, "ANT", "Mercedes", None, classified=False), row(2, "RUS", "Mercedes", 3),
+                     row(3, "ANT", "Mercedes", 4), row(3, "RUS", "Mercedes", 5)], rounds=3)
+    fig = charts.team_results_chart(s.results, s.rounds, ["ANT", "RUS"], "#00D7B6")
+    line_traces = [tr for tr in fig.data if tr.mode == "lines+markers"]
+    assert len(line_traces) == 2
+    assert line_traces[0].line.color != line_traces[1].line.color
+    assert line_traces[0].y[1] is None  # retirement in R2 breaks the line instead of bridging across it

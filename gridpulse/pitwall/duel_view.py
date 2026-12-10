@@ -1,0 +1,42 @@
+"""Shared Pit Wall widget for the animated virtual track duel player and GIF export."""
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+from gridpulse.onboard.data import OnboardData
+from gridpulse.onboard.duel import build_track_duel, duel_player_html, render_duel_gif
+from gridpulse.pitwall import ui
+
+
+@st.cache_data(show_spinner=False, max_entries=6)
+def _cached_gif(cache_id: tuple, payload: dict) -> bytes:
+    return render_duel_gif(payload)
+
+
+def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "duel") -> None:
+    """Render the interactive 60fps track duel player and an on-demand GIF video download."""
+    duel = build_track_duel(data, display_names=labels)
+    if duel is None:
+        st.info("Track duel animation requires continuous GPS coordinates for both laps.")
+        return
+
+    dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
+    components.html(duel_player_html(duel, dark=dark), height=515)
+    if duel["caveats"]:
+        st.caption("Animation note · " + " ".join(duel["caveats"]))
+
+    cache_id = (data.name, data.session_name, data.ref.driver, data.ref.lap_number,
+                data.other.driver, data.other.lap_number)
+    gif_state_key = f"{key_prefix}_gif_ready"
+    with st.container(horizontal=True, vertical_alignment="center"):
+        if st.button("Export video (.gif)", key=f"{key_prefix}_make_gif", icon=":material/movie:"):
+            st.session_state[gif_state_key] = cache_id
+        if st.session_state.get(gif_state_key) == cache_id:
+            with st.spinner("Rendering animated GIF..."):
+                gif_bytes = _cached_gif(cache_id, duel)
+            fname = (f"gridpulse-duel-{data.ref.driver}-L{data.ref.lap_number}-"
+                     f"{data.other.driver}-L{data.other.lap_number}.gif")
+            st.download_button("Download .gif video", gif_bytes, file_name=fname, mime="image/gif",
+                               icon=":material/download:", on_click="ignore", key=f"{key_prefix}_dl_gif")
+    ui.note("Virtual cars run on each lap's elapsed clock with live speed, throttle, brake and gear telemetry. "
+            "Use Play/Pause, speed (0.5×–4×) or scrub any corner.")

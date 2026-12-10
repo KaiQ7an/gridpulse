@@ -476,6 +476,52 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
     return fig
 
 
+def quali_progression_chart(results: pd.DataFrame, colors: dict[str, str], highlight: list[str]) -> go.Figure:
+    """Each driver's qualifying pace progression across Q1, Q2 and Q3 with knockout cutoffs."""
+    parts = ("Q1", "Q2", "Q3")
+    fig = go.Figure()
+    rows = results.dropna(subset=["Driver"]).set_index("Driver")
+    others = [d for d in rows.index if d not in highlight]
+    seen = set()
+    all_times = []
+    for driver in [*others, *[d for d in highlight if d in rows.index]]:
+        row = rows.loc[driver]
+        xs = [p for p in parts if p in row and pd.notna(row[p])]
+        ys = [float(row[p]) for p in xs]
+        if not ys:
+            continue
+        all_times.extend(ys)
+        is_hi = driver in highlight
+        color = colors.get(driver, "#999")
+        dash = "dash" if is_hi and color in seen else "solid"
+        if is_hi:
+            seen.add(color)
+        fig.add_trace(go.Scatter(
+            x=xs, y=ys, mode="lines+markers", name=driver, showlegend=is_hi,
+            line=dict(color=color if is_hi else CONTEXT_GREY, width=2.4 if is_hi else 1.0, dash=dash),
+            marker=dict(size=8 if is_hi else 5, color=color if is_hi else CONTEXT_GREY,
+                        symbol="diamond" if dash == "dash" else "circle"),
+            text=[_minutes(v) for v in ys],
+            hovertemplate=f"<b>{driver}</b> %{{x}}<br>%{{text}}<extra></extra>",
+        ))
+    for part, mask in (("Q1", rows["Out"].isin(["Q2", ""])), ("Q2", rows["Out"] == "")):
+        cut = rows.loc[mask, part].max() if part in rows else np.nan
+        if pd.notna(cut):
+            fig.add_hline(y=float(cut), line=dict(color="rgba(168,85,247,0.45)", width=1.1, dash="dot"))
+            fig.add_annotation(x=1, xref="paper", y=float(cut), text=f"{part} cut {_minutes(float(cut))}",
+                               showarrow=False, xanchor="right", yanchor="bottom",
+                               font=dict(size=10, color="#A855F7"))
+    fig.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="closest",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    plotstyle.apply(fig)
+    fig.update_xaxes(title=None, type="category", categoryorder="array", categoryarray=list(parts))
+    if all_times:
+        lo, hi = min(all_times), max(all_times)
+        ticks = np.arange(np.floor(lo * 2) / 2, hi + 0.5, 0.5 if hi - lo < 4 else 1.0)
+        fig.update_yaxes(title=None, autorange="reversed", tickvals=ticks, ticktext=[_minutes(t, 1) for t in ticks])
+    return fig
+
+
 def _round_ticks(values) -> list:
     items = list(values)
     if len(items) <= 10:
@@ -484,42 +530,74 @@ def _round_ticks(values) -> list:
     return [items[i] for i in indices]
 
 
+def _teammate_color(primary_hex: str) -> str:
+    """Return a high-contrast companion colour for the second driver of a team."""
+    h = primary_hex.lstrip("#")
+    if len(h) == 6:
+        r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
+        if r > 180 and g < 165:  # red/orange teams pair crisply with cobalt blue
+            return "#2563EB"
+    return "#F97316"
+
+
 def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: list[str], color: str) -> go.Figure:
-    """Each driver's Grand Prix finishing position round by round; a cross at the foot for a DNF."""
+    """Each driver's Grand Prix finishing position round by round, broken cleanly at retirements."""
     names = dict(zip(rounds["Round"], rounds["Location"]))
+    all_rounds = sorted(rounds["Round"].astype(int).tolist())
     gp = results[(results["Kind"] == "R") & results["Driver"].isin(drivers)]
-    floor = int(results["Position"].max()) + 1 if results["Position"].notna().any() else 21
+    max_pos = int(gp["Position"].max()) if not gp.empty and gp["Position"].notna().any() else 20
+    floor = max(max_pos + 2, 14)
     fig = go.Figure()
+    # Subtle top-10 points zone band.
+    fig.add_hrect(y0=0.4, y1=10.5, fillcolor="rgba(128,128,128,0.06)", line_width=0, layer="below")
+    fig.add_hline(y=10.5, line=dict(color="rgba(150,150,150,0.35)", width=1, dash="dot"))
+    fig.add_annotation(x=1, xref="paper", y=10.5, text="Points (P10)", showarrow=False,
+                       xanchor="right", yanchor="bottom", font=dict(size=9, color=CONTEXT_GREY))
+
+    palette = [color, _teammate_color(color)]
     for i, driver in enumerate(drivers):
-        d = gp[gp["Driver"] == driver].sort_values("Round")
+        d = gp[gp["Driver"] == driver].set_index("Round")
         if d.empty:
             continue
-        done = d[d["Classified"]]
-        out = d[~d["Classified"]]
+        drv_color = palette[i % len(palette)]
         dash = "solid" if i == 0 else "dash"
+        xs, ys, hover_locs = [], [], []
+        for rnd in all_rounds:
+            xs.append(rnd)
+            if rnd in d.index and d.loc[rnd, "Classified"] and pd.notna(d.loc[rnd, "Position"]):
+                ys.append(float(d.loc[rnd, "Position"]))
+                hover_locs.append(names.get(rnd, f"R{rnd}"))
+            else:
+                ys.append(None)  # break line across retirements or missed rounds
+                hover_locs.append("")
         fig.add_trace(go.Scatter(
-            x=done["Round"], y=done["Position"], mode="lines+markers", name=driver,
-            line=dict(color=color, width=2, dash=dash), marker=dict(size=8, color=color,
-                                                                    symbol="circle" if i == 0 else "diamond"),
-            customdata=[names.get(r, "") for r in done["Round"]],
-            hovertemplate=f"<b>{driver}</b> %{{customdata}}<br>P%{{y:.0f}}<extra></extra>",
+            x=xs, y=ys, mode="lines+markers", name=driver, connectgaps=False,
+            line=dict(color=drv_color, width=2.4 if i == 0 else 2.1, dash=dash),
+            marker=dict(size=8 if i == 0 else 7, color=drv_color,
+                        symbol="circle" if i == 0 else "diamond",
+                        line=dict(width=1, color="rgba(255,255,255,0.7)")),
+            customdata=hover_locs,
+            hovertemplate=f"<b>{driver}</b> · R%{{x}} %{{customdata}}<br>P%{{y:.0f}}<extra></extra>",
         ))
+        out = gp[(gp["Driver"] == driver) & (~gp["Classified"])].sort_values("Round")
         if not out.empty:
+            offset = -0.16 if i == 0 else 0.16
             fig.add_trace(go.Scatter(
-                x=out["Round"], y=[floor] * len(out), mode="markers", showlegend=False,
-                marker=dict(size=10, color=color, symbol="x"),
-                customdata=[[names.get(r, ""), s] for r, s in zip(out["Round"], out["Status"])],
-                hovertemplate=f"<b>{driver}</b> %{{customdata[0]}}<br>%{{customdata[1]}}<extra></extra>",
+                x=out["Round"].astype(float) + offset, y=[floor] * len(out), mode="markers", showlegend=False,
+                marker=dict(size=9, color=drv_color, symbol="x" if i == 0 else "cross-thin-open",
+                            line=dict(width=2, color=drv_color)),
+                customdata=[[int(r), names.get(r, ""), s] for r, s in zip(out["Round"], out["Status"])],
+                hovertemplate=f"<b>{driver}</b> · R%{{customdata[0]}} %{{customdata[1]}}<br>%{{customdata[2]}}<extra></extra>",
             ))
-    fig.update_layout(height=320, margin=dict(l=10, r=10, t=30, b=10), hovermode="closest",
+    fig.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="closest",
                       legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
     plotstyle.apply(fig)
-    ticks = [t for t in (1, 3, 5, 10, 15, 20) if t <= floor - 2]  # keep P20 clear of the DNF row
+    ticks = [t for t in (1, 5, 10, 15, 20) if t <= floor - 2]
     fig.update_yaxes(title="Finished", autorange=False, range=[floor + 0.7, 0.3], tickvals=ticks + [floor],
                      ticktext=[f"P{t}" for t in ticks] + ["DNF"])
     shown_r = _round_ticks(rounds["Round"])
     fig.update_xaxes(title=None, tickvals=shown_r, ticktext=[f"R{r}" for r in shown_r], tickangle=0,
-                     range=[0.5, rounds["Round"].max() + 0.5] if len(rounds) else None)
+                     range=[0.4, rounds["Round"].max() + 0.6] if len(rounds) else None)
     return fig
 
 
