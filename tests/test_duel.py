@@ -181,3 +181,14 @@ def test_openf1_lap_telemetry_preserves_z_elevation(monkeypatch):
     monkeypatch.setattr(openf1, "get", lambda endpoint, **kw: car if endpoint == "car_data" else loc)
     telemetry = openf1.lap_telemetry(1, 1, ts(0), 1)
     assert "Z" in telemetry.columns and telemetry["Z"].notna().all()
+
+
+def test_build_duel_marks_missing_control_channels_unknown():
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    ref = _circle_lap("VER", 80.0)
+    partial = _circle_lap("NOR", 81.0)
+    partial.telemetry = partial.telemetry.drop(columns=["Throttle", "Brake", "nGear"])
+    duel = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, partial, corners, 0.0), n_frames=40)
+    assert duel is not None
+    assert duel["ref"]["has_throttle"] and duel["ref"]["has_brake"] and duel["ref"]["has_gear"]
+    assert not duel["other"]["has_throttle"] and not duel["other"]["has_brake"] and not duel["other"]["has_gear"]

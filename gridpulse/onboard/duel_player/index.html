@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="./player.css">
+</head>
+<body>
+<div class="wrap" id="gp_duel_root">
+  <div class="top">
+    <div class="clock"><span id="gp_t">0:00.000</span> <span class="badge">/ <span id="gp_tmax">0:00.000</span></span></div>
+    <div class="views">
+      <button class="cam active" data-v="3d">3D Chase</button>
+      <button class="cam" data-v="2d">2D Chase</button>
+      <button class="cam" data-v="map">Full Map</button>
+      <button class="ov-btn active" id="gp_ov" title="Toggle mini-map, corner signs &amp; analysis annotations">Overlays</button>
+    </div>
+    <div class="gap-pill" id="gp_gap">Even</div>
+  </div>
+  <div class="stage" id="gp_stage">
+    <canvas id="gp_cv_3d"></canvas>
+    <canvas id="gp_cv_2d"></canvas>
+  </div>
+  <div class="hud">
+    <div class="car">
+      <div class="car-head">
+        <span class="car-name"><span class="dot" id="gp_dot0"></span><span class="tyre" id="gp_tyre0">?</span><span id="gp_lbl0">Driver 1</span></span>
+        <span class="badge" id="gp_s0">On lap</span>
+      </div>
+      <div class="metrics">
+        <div><div class="m-lbl">Speed</div><div class="m-val" id="gp_v0">0</div></div>
+        <div><div class="m-lbl">Gear</div><div class="m-val" id="gp_g0">-</div></div>
+        <div><div class="m-lbl">Throttle</div><div class="m-val" id="gp_th0">0%</div><div class="bar-bg"><div class="bar-fg" id="gp_tb0" style="background:#16A34A;width:0%"></div></div></div>
+        <div><div class="m-lbl">Brake</div><div class="m-val" id="gp_br0">0%</div><div class="bar-bg"><div class="bar-fg" id="gp_bb0" style="background:#E10600;width:0%"></div></div></div>
+      </div>
+    </div>
+    <div class="car">
+      <div class="car-head">
+        <span class="car-name"><span class="dot" id="gp_dot1"></span><span class="tyre" id="gp_tyre1">?</span><span id="gp_lbl1">Driver 2</span></span>
+        <span class="badge" id="gp_s1">On lap</span>
+      </div>
+      <div class="metrics">
+        <div><div class="m-lbl">Speed</div><div class="m-val" id="gp_v1">0</div></div>
+        <div><div class="m-lbl">Gear</div><div class="m-val" id="gp_g1">-</div></div>
+        <div><div class="m-lbl">Throttle</div><div class="m-val" id="gp_th1">0%</div><div class="bar-bg"><div class="bar-fg" id="gp_tb1" style="background:#16A34A;width:0%"></div></div></div>
+        <div><div class="m-lbl">Brake</div><div class="m-val" id="gp_br1">0%</div><div class="bar-bg"><div class="bar-fg" id="gp_bb1" style="background:#E10600;width:0%"></div></div></div>
+      </div>
+    </div>
+  </div>
+  <div class="ctrl">
+    <button id="gp_play" class="active">Pause</button>
+    <button id="gp_rst">Restart</button>
+    <input type="range" id="gp_sc" min="0" max="1000" value="0">
+    <button class="spd" data-s="0.5">0.5×</button>
+    <button class="spd active" data-s="1">1×</button>
+    <button class="spd" data-s="2">2×</button>
+    <button class="spd" data-s="4">4×</button>
+  </div>
+</div>
+<script src="./three.min.js"></script>
+<script src="./chase3d.js"></script>
+<script src="./player.js"></script>
+</body>
+</html>
