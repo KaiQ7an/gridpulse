@@ -71,21 +71,36 @@ def _fit_bounds(xs: np.ndarray, ys: np.ndarray, aspect: float = 16 / 9) -> _Boun
 
 def _smoothed_headings(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     raw = np.unwrap(np.arctan2(np.gradient(y), np.gradient(x)))
-    return pd.Series(raw).rolling(9, center=True, min_periods=1).mean().to_numpy()
+    return pd.Series(raw).rolling(5, center=True, min_periods=1).mean().to_numpy()
 
 
-def _sample_lap(lap: DriverLap, rotation: float, grid_t: np.ndarray, aligned_d: np.ndarray | None = None) -> dict:
+def _smooth_track_path(ref_tel: pd.DataFrame, rotation: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build a smooth, arc-length-parameterized circuit path from reference telemetry."""
+    rx, ry = rotate(pd.to_numeric(ref_tel["X"], errors="coerce"),
+                    pd.to_numeric(ref_tel["Y"], errors="coerce"), rotation)
+    ry = -ry
+    ok = np.isfinite(rx) & np.isfinite(ry)
+    vx, vy = rx[ok], ry[ok]
+    if len(vx) >= 9:
+        sx = pd.Series(vx).rolling(5, center=True, min_periods=1).mean().to_numpy(copy=True)
+        sy = pd.Series(vy).rolling(5, center=True, min_periods=1).mean().to_numpy(copy=True)
+        sx[0], sy[0], sx[-1], sy[-1] = vx[0], vy[0], vx[-1], vy[-1]
+    else:
+        sx, sy = vx, vy
+    arc = np.concatenate([[0.0], np.cumsum(np.hypot(np.diff(sx), np.diff(sy)))])
+    # Deduplicate any stationary samples before building the spline grid.
+    keep = np.concatenate([[True], np.diff(arc) > 1e-6])
+    arc, sx, sy = arc[keep], sx[keep], sy[keep]
+    s_grid = np.linspace(0.0, float(arc[-1]), 480)
+    return s_grid, np.interp(s_grid, arc, sx), np.interp(s_grid, arc, sy)
+
+
+def _sample_lap(lap: DriverLap, s_grid: np.ndarray, path_x: np.ndarray, path_y: np.ndarray,
+                path_heading: np.ndarray, grid_t: np.ndarray, aligned_d: np.ndarray | None = None) -> dict:
     tel = lap.telemetry.drop_duplicates("Time", keep="last").sort_values("Time").reset_index(drop=True)
     secs = _seconds(tel["Time"])
     dur = float(lap.lap_time.total_seconds()) if pd.notna(lap.lap_time) else float(secs[-1])
     clamped = np.minimum(grid_t, secs[-1])
-
-    rx, ry = rotate(pd.to_numeric(tel["X"], errors="coerce"), pd.to_numeric(tel["Y"], errors="coerce"), rotation)
-    ry = -ry  # screen Y grows downward while F1 track Y grows upward
-    valid_xy = np.isfinite(rx) & np.isfinite(ry)
-    vx, vy, vt = rx[valid_xy], ry[valid_xy], secs[valid_xy]
-    x = np.interp(clamped, vt, vx)
-    y = np.interp(clamped, vt, vy)
 
     def interp_channel(col: str, default: float = 0.0) -> np.ndarray:
         if col not in tel:
@@ -95,6 +110,37 @@ def _sample_lap(lap: DriverLap, rotation: float, grid_t: np.ndarray, aligned_d: 
         return np.interp(clamped, secs[ok], vals[ok]) if ok.any() else np.full_like(clamped, default)
 
     speed = interp_channel("Speed")
+    # Integrate directly from telemetry Speed so car velocity never inherits GPS packet jitter.
+    dt = np.diff(grid_t, prepend=grid_t[0])
+    active = (grid_t <= dur) & (grid_t > 0)
+    v_ms = speed / 3.6
+    step_d = np.where(active, v_ms * dt, 0.0)
+    integrated = np.cumsum(step_d)
+    end_d = float(integrated[-1]) or 1.0
+    total_arc = float(s_grid[-1]) or 1.0
+
+    dist_raw = interp_channel("Distance")
+    if aligned_d is not None:
+        own_d = pd.to_numeric(tel["Distance"], errors="coerce").to_numpy(dtype=float)
+        corr = pd.Series(aligned_d - own_d).rolling(41, center=True, min_periods=1).mean().to_numpy()
+        smooth_aligned = np.maximum.accumulate(own_d + corr)
+        smooth_aligned -= smooth_aligned[0]
+        scale = total_arc / (float(smooth_aligned[-1]) or 1.0)
+        gps_arc = np.interp(clamped, secs, smooth_aligned) * scale
+        speed_arc = integrated * (total_arc / end_d)
+        # Keep local velocity smooth from Speed while respecting corner-by-corner GPS progress.
+        delta_corr = pd.Series(gps_arc - speed_arc).rolling(19, center=True, min_periods=1).mean().to_numpy()
+        progress = np.clip(np.maximum.accumulate(speed_arc + delta_corr), 0.0, total_arc)
+        progress[0] = 0.0
+        progress[grid_t >= dur - 1e-6] = total_arc
+    else:
+        progress = np.clip(integrated * (total_arc / end_d), 0.0, total_arc)
+        progress[grid_t >= dur - 1e-6] = total_arc
+
+    x = np.interp(progress, s_grid, path_x)
+    y = np.interp(progress, s_grid, path_y)
+    heading = np.interp(progress, s_grid, path_heading)
+
     throttle = np.clip(interp_channel("Throttle"), 0.0, 100.0)
     if "Brake" in tel:
         raw_b = pd.to_numeric(tel["Brake"], errors="coerce").to_numpy(dtype=float)
@@ -111,14 +157,10 @@ def _sample_lap(lap: DriverLap, rotation: float, grid_t: np.ndarray, aligned_d: 
     else:
         gear = np.zeros(len(clamped), dtype=int)
 
-    dist_raw = interp_channel("Distance")
-    progress = np.interp(clamped, secs, aligned_d) if aligned_d is not None else dist_raw
     return {
-        "rx": rx[valid_xy],
-        "ry": ry[valid_xy],
         "x": x,
         "y": y,
-        "heading": _smoothed_headings(x, y),
+        "heading": heading,
         "speed": np.round(speed, 0).astype(int),
         "throttle": np.round(throttle, 0).astype(int),
         "brake": np.round(brake, 0).astype(int),
@@ -143,7 +185,7 @@ def _live_gap(times: np.ndarray, ref_s: dict, other_s: dict) -> np.ndarray:
     return np.round(gap, 3)
 
 
-def build_track_duel(data: OnboardData, *, n_frames: int = 160,
+def build_track_duel(data: OnboardData, *, n_frames: int = 320,
                      display_names: tuple[str, str] | None = None) -> dict | None:
     """Build normalized keyframes and metric chase coordinates for a two-car track duel."""
     ok_ref, cav_ref = _lap_health(data.ref)
@@ -158,26 +200,26 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 160,
             frame[col] = pd.to_numeric(frame[col], errors="coerce").interpolate(limit_direction="both")
     other_aligned = aligned_distance(ref_tel, other_tel)
 
+    s_grid, path_x, path_y = _smooth_track_path(ref_tel, data.rotation)
+    path_heading = _smoothed_headings(path_x, path_y)
+
     max_t = max(float(data.ref.lap_time.total_seconds()), float(data.other.lap_time.total_seconds()))
     times = np.linspace(0.0, max_t, n_frames)
-    ref_s = _sample_lap(data.ref, data.rotation, times)
-    other_s = _sample_lap(data.other, data.rotation, times, aligned_d=other_aligned)
-    all_rx = np.concatenate([ref_s["rx"], other_s["rx"]])
-    all_ry = np.concatenate([ref_s["ry"], other_s["ry"]])
-    bounds = _fit_bounds(all_rx, all_ry)
+    ref_s = _sample_lap(data.ref, s_grid, path_x, path_y, path_heading, times)
+    other_s = _sample_lap(data.other, s_grid, path_x, path_y, path_heading, times, aligned_d=other_aligned)
+    bounds = _fit_bounds(path_x, path_y)
 
-    path_raw_len = float(np.sum(np.hypot(np.diff(ref_s["rx"]), np.diff(ref_s["ry"])))) or 1.0
+    path_raw_len = float(s_grid[-1]) or 1.0
     lap_m = float(ref_tel["Distance"].max()) or path_raw_len
     m_per_unit = lap_m / path_raw_len
 
     def to_metres(xs: np.ndarray, ys: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         return np.round((xs - bounds.cx) * m_per_unit, 2), np.round((ys - bounds.cy) * m_per_unit, 2)
 
-    tx, ty = bounds.map_points(ref_s["rx"], ref_s["ry"])
-    wmx, wmy = to_metres(ref_s["rx"], ref_s["ry"])
-    step = max(1, len(tx) // 260)
-    track = [[float(a), float(b)] for a, b in zip(tx[::step], ty[::step])]
-    world_track = [[float(a), float(b)] for a, b in zip(wmx[::step], wmy[::step])]
+    tx, ty = bounds.map_points(path_x, path_y)
+    wmx, wmy = to_metres(path_x, path_y)
+    track = [[float(a), float(b)] for a, b in zip(tx, ty)]
+    world_track = [[float(a), float(b)] for a, b in zip(wmx, wmy)]
     if len(track) > 1:
         track.append(track[0])
         world_track.append(world_track[0])
@@ -329,6 +371,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
   const times=D.times,maxT=times[times.length-1]||1;
   document.getElementById("{uid}_tmax").textContent=fmt(maxT);
   let curT=0,playing=true,speed=1,view="chase",lastTs=null;
+  let camX=D.ref.mx[0],camY=D.ref.my[0],camAng=D.ref.heading[0],camSpan=32;
 
   // Build subtle procedural asphalt & turf grain tile once for realistic motion parallax
   const grain=document.createElement("canvas");grain.width=64;grain.height=64;
@@ -350,18 +393,35 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
   const tarmacPat=ctx.createPattern(tarmac,"repeat");
 
   function fmt(s){{const m=Math.floor(s/60),r=(s-m*60).toFixed(3).padStart(6,"0");return m+":"+r;}}
-  function sampleAt(arr,t){{
-    if(t<=times[0])return arr[0];
-    if(t>=maxT)return arr[arr.length-1];
+  function indexAt(t){{
+    if(t<=times[0])return [0,0,0];
+    if(t>=maxT)return [times.length-2,times.length-1,1];
     let lo=0,hi=times.length-1;
     while(hi-lo>1){{const mid=(lo+hi)>>1;if(times[mid]<=t)lo=mid;else hi=mid;}}
     const f=(t-times[lo])/Math.max(1e-6,times[hi]-times[lo]);
+    return [lo,hi,f];
+  }}
+  function sampleAt(arr,t){{
+    const [lo,hi,f]=indexAt(t);
     return arr[lo]+f*(arr[hi]-arr[lo]);
+  }}
+  function splineAt(arr,t){{
+    const [lo,hi,f]=indexAt(t);
+    const p0=arr[Math.max(0,lo-1)],p1=arr[lo],p2=arr[hi],p3=arr[Math.min(arr.length-1,hi+1)];
+    const f2=f*f,f3=f2*f;
+    return 0.5*((2*p1)+(-p0+p2)*f+(2*p0-5*p1+4*p2-p3)*f2+(-p0+3*p1-3*p2+p3)*f3);
   }}
   function stepAt(arr,t){{
     let lo=0,hi=times.length-1;
     while(hi-lo>1){{const mid=(lo+hi)>>1;if(times[mid]<=t)lo=mid;else hi=mid;}}
     return arr[lo];
+  }}
+  function snapCamera(t){{
+    const rmx=splineAt(D.ref.mx,t),rmy=splineAt(D.ref.my,t),omx=splineAt(D.other.mx,t),omy=splineAt(D.other.my,t);
+    camX=(rmx+omx)*0.5;camY=(rmy+omy)*0.5;
+    camAng=sampleAt(D.ref.heading,t);
+    const distCars=Math.hypot(rmx-omx,rmy-omy);
+    camSpan=Math.max(24,Math.min(54,26+distCars*0.9));
   }}
   function resize(){{
     const dpr=window.devicePixelRatio||1,r=cv.getBoundingClientRect();
@@ -375,7 +435,17 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     const r=clamp((n>>16)+amt),g=clamp(((n>>8)&255)+amt),b=clamp((n&255)+amt);
     return "#"+((1<<24)|(r<<16)|(g<<8)|b).toString(16).slice(1);
   }}
-  function drawF1Car(x,y,ang,car,braking,isRef){{
+  function traceSmoothPath(pts){{
+    if(pts.length<2)return;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0],pts[0][1]);
+    for(let i=1;i<pts.length-1;i++){{
+      const mx=(pts[i][0]+pts[i+1][0])*0.5,my=(pts[i][1]+pts[i+1][1])*0.5;
+      ctx.quadraticCurveTo(pts[i][0],pts[i][1],mx,my);
+    }}
+    ctx.lineTo(pts[pts.length-1][0],pts[pts.length-1][1]);
+  }}
+  function drawF1Car(x,y,ang,steer,car,braking,isRef){{
     const col=car.color,darkCol=shadeHex(col,-52),hiCol=shadeHex(col,34);
     ctx.save();
     ctx.translate(x,y);
@@ -391,17 +461,20 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     ctx.lineTo(-2.35,-0.45);ctx.lineTo(-2.35,0.45);ctx.lineTo(-1.95,0.88);
     ctx.lineTo(0.85,0.92);ctx.lineTo(1.7,0.45);ctx.closePath();ctx.fill();
 
-    // 4 Pirelli tyres + colored compound rings
-    [[-1.65,-1.14,1.12,0.52],[1.22,-1.10,1.04,0.44],[-1.65,0.62,1.12,0.52],[1.22,0.66,1.04,0.44]].forEach(([tx,ty,tw,th])=>{{
+    // 4 Pirelli tyres + steering front wheels + brake disc glow
+    [[-1.65,-1.14,1.12,0.52,0],[1.22,-1.10,1.04,0.44,steer],[-1.65,0.62,1.12,0.52,0],[1.22,0.66,1.04,0.44,steer]].forEach(([tx,ty,tw,th,whAng])=>{{
+      ctx.save();
+      ctx.translate(tx+tw*0.5,ty+th*0.5);
+      ctx.rotate(whAng);
       ctx.fillStyle="#111318";
-      ctx.beginPath();ctx.roundRect(tx,ty,tw,th,0.16);ctx.fill();
+      ctx.beginPath();ctx.roundRect(-tw*0.5,-th*0.5,tw,th,0.16);ctx.fill();
       ctx.fillStyle=car.tyre_color;
-      ctx.fillRect(tx+0.15,ty+(ty<0?0.05:th-0.11),tw-0.3,0.06);
-      // Hot brake glow inside front/rear hubs when braking
+      ctx.fillRect(-tw*0.35,(ty<0?-th*0.42:th*0.30),tw*0.7,0.06);
       if(braking){{
-        ctx.fillStyle="rgba(255,80,30,0.75)";
-        ctx.fillRect(tx+0.35,ty+(ty<0?th-0.12:0.04),0.3,0.08);
+        ctx.fillStyle="rgba(255,80,30,0.8)";
+        ctx.fillRect(-0.15,(ty<0?th*0.24:-th*0.38),0.3,0.09);
       }}
+      ctx.restore();
     }});
 
     // Suspension wishbones
@@ -440,7 +513,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     ctx.beginPath();ctx.ellipse(0.18,0,0.62,0.29,0,0,Math.PI*2);ctx.fill();
     ctx.fillStyle=isRef?"#F8FAFC":"#CBD5E1";
     ctx.beginPath();ctx.arc(0.05,0,0.21,0,Math.PI*2);ctx.fill();
-    ctx.fillStyle="#0F172A";ctx.fillRect(0.14,-0.13,0.10,0.26); // visor
+    ctx.fillStyle="#0F172A";ctx.fillRect(0.14,-0.13,0.10,0.26);
     ctx.strokeStyle="#1E293B";ctx.lineWidth=0.14;
     ctx.beginPath();ctx.arc(0.12,0,0.38,-1.25,1.25);ctx.moveTo(0.50,0);ctx.lineTo(0.85,0);ctx.stroke();
 
@@ -457,12 +530,27 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     }}
     ctx.restore();
   }}
-  function drawChase(W,H){{
-    const rmx=sampleAt(D.ref.mx,curT),rmy=sampleAt(D.ref.my,curT),rang=sampleAt(D.ref.heading,curT);
-    const omx=sampleAt(D.other.mx,curT),omy=sampleAt(D.other.my,curT),oang=sampleAt(D.other.heading,curT);
-    const camX=(rmx+omx)*0.5,camY=(rmy+omy)*0.5;
+  function drawChase(W,H,dt){{
+    const rmx=splineAt(D.ref.mx,curT),rmy=splineAt(D.ref.my,curT),rang=splineAt(D.ref.heading,curT);
+    const omx=splineAt(D.other.mx,curT),omy=splineAt(D.other.my,curT),oang=splineAt(D.other.heading,curT);
+    const rSpd=sampleAt(D.ref.speed,curT);
     const distCars=Math.hypot(rmx-omx,rmy-omy);
-    const pxPerM=Math.min(W,H)/Math.max(25,Math.min(54,27+distCars*0.9));
+
+    // Spring-damped chase camera focused steadily on the battle without zoom-pumping
+    const dxOther=Math.max(-10,Math.min(10,(omx-rmx)*0.45));
+    const dyOther=Math.max(-10,Math.min(10,(omy-rmy)*0.45));
+    const leadLook=2.5+Math.min(4.5,rSpd/90);
+    const tgtX=rmx+dxOther+Math.cos(rang)*leadLook;
+    const tgtY=rmy+dyOther+Math.sin(rang)*leadLook;
+    const tgtAng=rang;
+    const tgtSpan=Math.max(25,Math.min(42,26+rSpd*0.032));
+
+    const kPos=1-Math.exp(-10.0*dt),kAng=1-Math.exp(-5.5*dt),kZoom=1-Math.exp(-4.5*dt);
+    camX+=(tgtX-camX)*kPos;
+    camY+=(tgtY-camY)*kPos;
+    camAng+=(tgtAng-camAng)*kAng;
+    camSpan+=(tgtSpan-camSpan)*kZoom;
+    const pxPerM=Math.min(W,H)/camSpan;
 
     // Textured dark broadcast infield/runoff base
     ctx.fillStyle=turfPat||"#18202B";
@@ -470,26 +558,20 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
 
     ctx.save();
     ctx.translate(W*0.5,H*0.56);
-    ctx.rotate(-rang);
+    ctx.rotate(-camAng);
     ctx.scale(pxPerM,pxPerM);
     ctx.translate(-camX,-camY);
 
     if(D.world_track.length>1){{
-      ctx.beginPath();
-      D.world_track.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+      traceSmoothPath(D.world_track);
       ctx.lineJoin="round";ctx.lineCap="round";
-      // Tarmac runoff border
       ctx.strokeStyle="#12161E";ctx.lineWidth=18.0;ctx.stroke();
-      // Alternating crisp kerbs inset cleanly
       ctx.strokeStyle="#E5E7EB";ctx.lineWidth=15.0;ctx.stroke();
       ctx.setLineDash([3.2,3.2]);ctx.strokeStyle="#DC2626";ctx.lineWidth=15.0;ctx.stroke();
       ctx.setLineDash([]);
-      // White track-limit edge lines
       ctx.strokeStyle="#F8FAFC";ctx.lineWidth=13.2;ctx.stroke();
-      // Textured asphalt + darker rubbered-in racing groove
       ctx.strokeStyle=tarmacPat||"#242933";ctx.lineWidth=12.4;ctx.stroke();
       ctx.strokeStyle="rgba(10,12,16,0.34)";ctx.lineWidth=6.2;ctx.stroke();
-      // Subtle center reference dashes & start/finish grid box
       ctx.setLineDash([2.5,5.5]);ctx.strokeStyle="rgba(255,255,255,0.12)";ctx.lineWidth=0.28;ctx.stroke();
       ctx.setLineDash([]);
       const p0=D.world_track[0],p1=D.world_track[1],dx=p1[0]-p0[0],dy=p1[1]-p0[1],ln=Math.hypot(dx,dy)||1;
@@ -503,7 +585,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     D.corners.forEach(c=>{{
       if(Math.hypot(c.mx-camX,c.my-camY)>95)return;
       ctx.save();
-      ctx.translate(c.mx,c.my);ctx.rotate(rang);
+      ctx.translate(c.mx,c.my);ctx.rotate(camAng);
       ctx.fillStyle="rgba(15,23,42,0.82)";
       ctx.beginPath();ctx.roundRect(-2.6,-9.5,5.2,3.0,0.7);ctx.fill();
       ctx.fillStyle="#E2E8F0";ctx.textAlign="center";ctx.textBaseline="middle";
@@ -511,30 +593,45 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
       ctx.restore();
     }});
 
-    // Offset cars slightly laterally when close so wheel-to-wheel battles read cleanly
-    const sep=distCars<4.8?1.45:0;
-    const nx=-Math.sin(rang),ny=Math.cos(rang);
     const rBrk=sampleAt(D.ref.brake,curT)>20,oBrk=sampleAt(D.other.brake,curT)>20;
+    const rSteer=Math.max(-0.34,Math.min(0.34,(splineAt(D.ref.heading,Math.min(maxT,curT+0.25))-rang)*1.35));
+    const oSteer=Math.max(-0.34,Math.min(0.34,(splineAt(D.other.heading,Math.min(maxT,curT+0.25))-oang)*1.35));
+    const overlap=distCars<3.8;
     const cars=[
-      {{car:D.other,mx:omx-nx*sep,my:omy-ny*sep,ang:oang,brk:oBrk,isRef:false}},
-      {{car:D.ref,mx:rmx+nx*sep,my:rmy+ny*sep,ang:rang,brk:rBrk,isRef:true}}
+      {{car:D.other,mx:omx,my:omy,ang:oang,steer:oSteer,brk:oBrk,isRef:false,alpha:overlap?0.78:1}},
+      {{car:D.ref,mx:rmx,my:rmy,ang:rang,steer:rSteer,brk:rBrk,isRef:true,alpha:1}}
     ];
-    cars.forEach(({{car,mx,my,ang,brk,isRef}})=>{{
+    cars.forEach(({{car,mx,my,ang,steer,brk,isRef,alpha}})=>{{
       const tail=[];
-      for(let k=16;k>=0;k--){{
-        const kt=Math.max(0,curT-k*0.16);
-        tail.push([sampleAt(car.mx,kt)+(isRef?nx:-nx)*sep,sampleAt(car.my,kt)+(isRef?ny:-ny)*sep]);
+      for(let k=18;k>=0;k--){{
+        const kt=Math.max(0,curT-k*0.14);
+        tail.push([splineAt(car.mx,kt),splineAt(car.my,kt)]);
       }}
       for(let i=1;i<tail.length;i++){{
         const frac=i/tail.length;
         ctx.beginPath();ctx.moveTo(tail[i-1][0],tail[i-1][1]);ctx.lineTo(tail[i][0],tail[i][1]);
-        ctx.strokeStyle=car.color;ctx.globalAlpha=0.05+0.62*frac*frac;
-        ctx.lineWidth=0.25+0.85*frac;ctx.lineCap="round";ctx.stroke();
+        ctx.strokeStyle=car.color;ctx.globalAlpha=(0.04+0.64*frac*frac)*alpha;
+        ctx.lineWidth=0.22+0.88*frac;ctx.lineCap="round";ctx.stroke();
       }}
+      ctx.globalAlpha=alpha;
+      drawF1Car(mx,my,ang,steer,car,brk,isRef);
       ctx.globalAlpha=1;
-      drawF1Car(mx,my,ang,car,brk,isRef);
     }});
     ctx.restore();
+
+    // High-speed ambient wind/motion streaks scaling smoothly with car velocity
+    if(rSpd>150){{
+      const alpha=Math.min(0.22,(rSpd-150)/850);
+      ctx.strokeStyle=`rgba(255,255,255,${{alpha.toFixed(3)}})`;
+      ctx.lineWidth=1.2;
+      for(let s=0;s<8;s++){{
+        const sy=((s*73+40)%Math.round(H*0.86))+H*0.07;
+        const phase=((curT*(rSpd/3.6)*18+s*190)%(W+180));
+        const sx=W-phase;
+        const len=18+(rSpd-150)*0.18;
+        ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(sx+len,sy);ctx.stroke();
+      }}
+    }}
 
     // Subtle cinema vignette around edges
     const vig=ctx.createRadialGradient(W*0.5,H*0.5,Math.min(W,H)*0.28,W*0.5,H*0.5,Math.max(W,H)*0.72);
@@ -556,7 +653,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
       ctx.strokeStyle="rgba(226,232,240,0.72)";ctx.lineWidth=2;ctx.stroke();
     }}
     [D.other,D.ref].forEach(c=>{{
-      const x=mx0+8+sampleAt(c.x,curT)*(mw-16),y=my0+6+sampleAt(c.y,curT)*(mh-12);
+      const x=mx0+8+splineAt(c.x,curT)*(mw-16),y=my0+6+splineAt(c.y,curT)*(mh-12);
       ctx.beginPath();ctx.arc(x,y,4.2,0,Math.PI*2);ctx.fillStyle=c.color;ctx.fill();
       ctx.strokeStyle="#FFFFFF";ctx.lineWidth=1;ctx.stroke();
     }});
@@ -609,10 +706,10 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     drawMapCar(ox,oy,D.other,curT,!close,W,H);
     drawMapCar(rx,ry,D.ref,curT,true,W,H);
   }}
-  function render(){{
+  function render(dt=0.016){{
     const W=cv.width,H=cv.height;
     ctx.clearRect(0,0,W,H);
-    if(view==="chase")drawChase(W,H);else drawMap(W,H);
+    if(view==="chase")drawChase(W,H,dt);else drawMap(W,H);
 
     document.getElementById("{uid}_t").textContent=fmt(curT);
     sc.value=Math.round((curT/maxT)*1000);
@@ -633,20 +730,21 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     }});
   }}
   function tick(ts){{
+    const dt=lastTs!==null?Math.min(0.05,(ts-lastTs)/1000):0.016;
     if(lastTs!==null && playing){{
-      curT+=((ts-lastTs)/1000)*speed;
+      curT+=dt*speed;
       if(curT>=maxT){{curT=maxT;playing=false;playBtn.textContent="Replay";playBtn.classList.remove("active");}}
     }}
-    lastTs=ts;render();requestAnimationFrame(tick);
+    lastTs=ts;render(dt);requestAnimationFrame(tick);
   }}
   playBtn.onclick=()=>{{
-    if(curT>=maxT)curT=0;
+    if(curT>=maxT){{curT=0;snapCamera(0);}}
     playing=!playing;
     playBtn.textContent=playing?"Pause":"Play";
     playBtn.classList.toggle("active",playing);
   }};
-  rstBtn.onclick=()=>{{curT=0;playing=true;playBtn.textContent="Pause";playBtn.classList.add("active");}};
-  sc.oninput=()=>{{curT=(sc.value/1000)*maxT;render();}};
+  rstBtn.onclick=()=>{{curT=0;snapCamera(0);playing=true;playBtn.textContent="Pause";playBtn.classList.add("active");}};
+  sc.oninput=()=>{{curT=(sc.value/1000)*maxT;snapCamera(curT);render(0.016);}};
   root.querySelectorAll(".spd").forEach(b=>b.onclick=()=>{{
     speed=parseFloat(b.dataset.s);
     root.querySelectorAll(".spd").forEach(x=>x.classList.toggle("active",x===b));
@@ -762,13 +860,11 @@ def render_duel_gif(duel: dict, *, max_frames: int = 96, width: int = 840, heigh
                     d.line(s, fill=(36, 41, 51), width=int(12.2 * scale), joint="curve")
                     d.line(s, fill=(26, 30, 38), width=int(6.0 * scale), joint="curve")
 
-        sep = 1.45 if dist_cars < 4.8 else 0.0
-        nx, ny = -math.sin(rang), math.cos(rang)
-        for car, col, tcol, ang, sx in (
-            (duel["other"], c_other, t_other, oang, -1.0),
-            (duel["ref"], c_ref, t_ref, rang, 1.0),
+        for car, col, tcol, ang in (
+            (duel["other"], c_other, t_other, oang),
+            (duel["ref"], c_ref, t_ref, rang),
         ):
-            trail = [to_screen(car["mx"][k] + sx * nx * sep, car["my"][k] + sx * ny * sep)
+            trail = [to_screen(car["mx"][k], car["my"][k])
                      for k in range(max(0, i - 10), i + 1)]
             if len(trail) > 1:
                 d.line(trail, fill=col, width=max(2, int(0.8 * scale)))

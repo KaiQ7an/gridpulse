@@ -39,6 +39,8 @@ def test_build_duel_player_and_gif_export():
     assert len(duel["times"]) == 40
     assert duel["gaps"][-1] > 1.0  # VER finished faster -> positive lead
     assert len(duel["world_track"]) > 20 and len(duel["ref"]["mx"]) == 40 and len(duel["ref"]["heading"]) == 40
+    step_spd = np.hypot(np.diff(duel["ref"]["mx"]), np.diff(duel["ref"]["my"])) / np.diff(duel["times"]) * 3.6
+    assert np.diff(step_spd[:-1]).max() < 20  # smooth constant-speed lap must not surge or brake wildly
     html_doc = duel_player_html(duel, dark=True)
     assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
     assert "Chase Cam" in html_doc and "Full Map" in html_doc
