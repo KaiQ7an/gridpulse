@@ -17,10 +17,10 @@ SECTOR_LINE = "rgba(150,150,150,0.65)"
 MUTED = "rgba(140,140,140,1)"
 
 
-def _brake_signal(values) -> pd.Series:
-    """Convert boolean/0-1 or 0-100 brake samples onto a 0-1 on/off signal, preserving gaps."""
+def _brake_percent(values) -> pd.Series:
+    """Convert boolean/0-1 or 0-100 brake samples onto a 0-100% scale, preserving gaps."""
     nums = pd.to_numeric(pd.Series(values), errors="coerce").astype(float)
-    return nums.where(nums.isna() | (nums <= 1.0), nums / 100.0)
+    return nums.where(nums.isna() | (nums > 1.0), nums * 100.0)
 
 
 def _add_energy_overlays(fig: go.Figure, data: OnboardData, *, x_axis: str,
@@ -69,8 +69,8 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
     """Controls by each lap's elapsed time; gaps are never connected or spatially aligned."""
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04,
                         row_heights=[0.36, 0.22, 0.22, 0.20])
-    titles = {"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake (on/off)", "nGear": "Gear"}
-    formats = {"Speed": "%{y:.0f} km/h", "Throttle": "%{y:.0f}%", "Brake": "brake %{customdata}", "nGear": "gear %{y:.0f}"}
+    titles = {"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake %", "nGear": "Gear"}
+    formats = {"Speed": "%{y:.0f} km/h", "Throttle": "%{y:.0f}%", "Brake": "%{y:.0f}%", "nGear": "gear %{y:.0f}"}
     for lap, label, color, dash in zip((data.ref, data.other), data.labels, data.colors, data.dashes):
         tel = lap.telemetry.drop_duplicates("Time", keep="last").sort_values("Time")
         seconds = tel.Time.dt.total_seconds().to_numpy()
@@ -78,7 +78,7 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
             xs, ys = [], []
             if channel not in tel:
                 continue
-            series = _brake_signal(tel[channel]) if channel == "Brake" else tel[channel]
+            series = _brake_percent(tel[channel]) if channel == "Brake" else tel[channel]
             for i, (x, y) in enumerate(zip(seconds, series)):
                 if i and x - seconds[i - 1] > 1:
                     xs.append(None)
@@ -89,11 +89,10 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
                             shape="spline" if channel == "nGear" else "linear")
             if channel == "nGear":
                 line_cfg["smoothing"] = 1.3
-            extra = {"customdata": ["On" if (y is not None and y >= 0.5) else "Off" for y in ys]} if channel == "Brake" else {}
             fig.add_scatter(x=xs, y=ys, name=label, legendgroup=label, showlegend=row == 1,
                             mode="lines", connectgaps=False, line=line_cfg,
                             hovertemplate=f"<b>{label}</b><br>%{{x:.3f}} s<br>{formats[channel]}<extra></extra>",
-                            row=row, col=1, **extra)
+                            row=row, col=1)
             fig.update_yaxes(title_text=titles[channel], row=row, col=1)
     if energy_overlays:
         _add_energy_overlays(fig, data, x_axis="S", speed_row=1, throttle_row=2)
@@ -101,7 +100,7 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
     if pd.notna(s1) and pd.notna(s2):
         _add_sector_lines(fig, [s1.total_seconds(), (s1 + s2).total_seconds()], prefix="Ref ")
     fig.update_yaxes(range=[-5, 105], row=2, col=1)
-    fig.update_yaxes(range=[-0.12, 1.12], tickvals=[0, 1], ticktext=["Off", "On"], row=3, col=1)
+    fig.update_yaxes(range=[-5, 105], row=3, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=4, col=1)
     fig.update_xaxes(title_text="Elapsed lap time (s) · no position alignment", row=4, col=1)
     fig.update_layout(height=680, hovermode="x unified", margin=dict(l=10, r=10, t=35, b=10),
@@ -153,22 +152,20 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
         fig.add_annotation(x=0, xref="x domain", y=y, yref="y domain", text=text, showarrow=False, xanchor="left",
                            yanchor=anchor, font=dict(size=10, color=color))
 
-    panels = [("Speed", 2, "%{y:.0f} km/h"), ("Throttle", 3, "%{y:.0f}%"), ("Brake", 4, "brake %{customdata}"), ("nGear", 5, "gear %{y:.0f}")]
+    panels = [("Speed", 2, "%{y:.0f} km/h"), ("Throttle", 3, "%{y:.0f}%"), ("Brake", 4, "%{y:.0f}%"), ("nGear", 5, "gear %{y:.0f}")]
     for col, row, fmt in panels:
         for name, prefix, color, dash in ((ref, "Ref", ref_color, ref_dash),
                                            (other, "Other", other_color, other_dash)):
-            y_vals = _brake_signal(aligned[f"{prefix}Brake"]) if col == "Brake" else aligned[f"{prefix}{col}"]
+            y_vals = _brake_percent(aligned[f"{prefix}Brake"]) if col == "Brake" else aligned[f"{prefix}{col}"]
             line_cfg = dict(color=color, dash=dash, width=2.3,
                             shape="spline" if col == "nGear" else "linear")
             if col == "nGear":
                 line_cfg["smoothing"] = 1.3
-            extra = {"customdata": ["On" if (pd.notna(v) and v >= 0.5) else "Off" for v in y_vals]} if col == "Brake" else {}
             fig.add_trace(
                 go.Scatter(
                     x=d, y=y_vals, mode="lines", name=name, legendgroup=name, showlegend=row == 2,
                     line=line_cfg,
                     hovertemplate=f"<b>{name}</b> %{{x:.0f}} m<br>{fmt}<extra></extra>",
-                    **extra,
                 ),
                 row=row, col=1,
             )
@@ -182,11 +179,11 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
                            showarrow=False, yanchor="bottom", font=dict(size=9, color=MUTED))
     _add_sector_lines(fig, sector_marks)
 
-    titles = ["Gap (s)", "Speed (km/h)", "Throttle (%)", "Brake (on/off)", "Gear"]
+    titles = ["Gap (s)", "Speed (km/h)", "Throttle (%)", "Brake (%)", "Gear"]
     for row, title in enumerate(titles, start=1):
         fig.update_yaxes(title_text=title, row=row, col=1)
     fig.update_yaxes(range=[-5, 105], row=3, col=1)
-    fig.update_yaxes(range=[-0.12, 1.12], tickvals=[0, 1], ticktext=["Off", "On"], row=4, col=1)
+    fig.update_yaxes(range=[-5, 105], row=4, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=5, col=1)
     fig.update_xaxes(title_text="Distance (m)", row=5, col=1)
     fig.update_layout(height=800, margin=dict(l=10, r=10, t=36, b=10), hovermode="x unified",

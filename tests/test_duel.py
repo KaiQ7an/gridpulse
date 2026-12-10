@@ -51,7 +51,7 @@ def test_build_duel_player_and_gif_export():
     assert "Max VERSTAPPEN" in html_doc and "requestAnimationFrame" in html_doc
     assert "3D Chase" in html_doc and "2D Chase" in html_doc and "Full Map" in html_doc
     assert "time gained" in html_doc and "time lost" in html_doc
-    assert "Brake %%" not in html_doc and "OFF" in html_doc
+    assert "0%" in html_doc
     gif_bytes = render_duel_gif(duel, max_frames=12)
     img = Image.open(io.BytesIO(gif_bytes))
     assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12

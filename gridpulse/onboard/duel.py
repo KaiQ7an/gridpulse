@@ -151,12 +151,12 @@ def _sample_lap(lap: DriverLap, s_grid: np.ndarray, path_x: np.ndarray, path_y: 
 
     throttle = np.clip(interp_channel("Throttle"), 0.0, 100.0)
     if "Brake" in tel:
-        raw_b = pd.to_numeric(tel["Brake"], errors="coerce").ffill().bfill().fillna(0.0).to_numpy(dtype=float)
-        raw_b = np.where(raw_b > 1.0, raw_b / 100.0, raw_b)
-        idx_b = np.clip(np.searchsorted(secs, clamped, side="right") - 1, 0, len(raw_b) - 1)
-        brake = np.where(raw_b[idx_b] >= 0.5, 100, 0)
+        raw_b = pd.to_numeric(tel["Brake"], errors="coerce").to_numpy(dtype=float)
+        raw_b = np.where(np.isfinite(raw_b) & (raw_b <= 1.0), raw_b * 100.0, raw_b)
+        ok = np.isfinite(raw_b)
+        brake = np.clip(np.interp(clamped, secs[ok], raw_b[ok]), 0.0, 100.0) if ok.any() else np.zeros_like(clamped)
     else:
-        brake = np.zeros(len(clamped), dtype=int)
+        brake = np.zeros_like(clamped)
 
     if "nGear" in tel:
         gears = pd.to_numeric(tel["nGear"], errors="coerce").ffill().bfill().fillna(0).to_numpy(dtype=int)
@@ -521,7 +521,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
         <div><div class="m-lbl">Speed</div><div class="m-val" id="{uid}_v0">0</div></div>
         <div><div class="m-lbl">Gear</div><div class="m-val" id="{uid}_g0">-</div></div>
         <div><div class="m-lbl">Throttle</div><div class="m-val" id="{uid}_th0">0%</div><div class="bar-bg"><div class="bar-fg" id="{uid}_tb0" style="background:#16A34A;width:0%"></div></div></div>
-        <div><div class="m-lbl">Brake</div><div class="m-val" id="{uid}_br0">OFF</div><div class="bar-bg"><div class="bar-fg" id="{uid}_bb0" style="background:#E10600;width:0%"></div></div></div>
+        <div><div class="m-lbl">Brake</div><div class="m-val" id="{uid}_br0">0%</div><div class="bar-bg"><div class="bar-fg" id="{uid}_bb0" style="background:#E10600;width:0%"></div></div></div>
       </div>
     </div>
     <div class="car">
@@ -530,7 +530,7 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
         <div><div class="m-lbl">Speed</div><div class="m-val" id="{uid}_v1">0</div></div>
         <div><div class="m-lbl">Gear</div><div class="m-val" id="{uid}_g1">-</div></div>
         <div><div class="m-lbl">Throttle</div><div class="m-val" id="{uid}_th1">0%</div><div class="bar-bg"><div class="bar-fg" id="{uid}_tb1" style="background:#16A34A;width:0%"></div></div></div>
-        <div><div class="m-lbl">Brake</div><div class="m-val" id="{uid}_br1">OFF</div><div class="bar-bg"><div class="bar-fg" id="{uid}_bb1" style="background:#E10600;width:0%"></div></div></div>
+        <div><div class="m-lbl">Brake</div><div class="m-val" id="{uid}_br1">0%</div><div class="bar-bg"><div class="bar-fg" id="{uid}_bb1" style="background:#E10600;width:0%"></div></div></div>
       </div>
     </div>
   </div>
@@ -1172,12 +1172,10 @@ input[type=range]{{flex:1;min-width:110px;accent-color:#E10600;cursor:pointer;}}
     [D.ref,D.other].forEach((car,i)=>{{
       document.getElementById("{uid}_v"+i).textContent=Math.round(sampleAt(car.speed,curT))+" km/h";
       document.getElementById("{uid}_g"+i).textContent=stepAt(car.gear,curT)||"-";
-      const th=Math.round(sampleAt(car.throttle,curT)),brOn=sampleAt(car.brake,curT)>=50;
+      const th=Math.round(sampleAt(car.throttle,curT)),br=Math.round(sampleAt(car.brake,curT));
       document.getElementById("{uid}_th"+i).textContent=th+"%";document.getElementById("{uid}_tb"+i).style.width=th+"%";
-      const brEl=document.getElementById("{uid}_br"+i);
-      brEl.textContent=brOn?"ON":"OFF";
-      brEl.style.color=brOn?"#F87171":"";
-      document.getElementById("{uid}_bb"+i).style.width=brOn?"100%":"0%";
+      document.getElementById("{uid}_br"+i).textContent=br+"%";
+      document.getElementById("{uid}_bb"+i).style.width=br+"%";
       document.getElementById("{uid}_s"+i).textContent=curT>=car.duration?"Finished "+fmt(car.duration):"On lap";
     }});
   }}
@@ -1338,11 +1336,10 @@ def render_duel_gif(duel: dict, *, max_frames: int = 96, width: int = 840, heigh
             d.rectangle((side_x + 88, y_hud + 31, side_x + 208, y_hud + 39), fill=(48, 56, 70))
             d.rectangle((side_x + 88, y_hud + 31, side_x + 88 + int(1.2 * car["throttle"][i]), y_hud + 39),
                         fill=(22, 163, 74))
-            br_on = car["brake"][i] >= 50
-            d.text((side_x + 222, y_hud + 28), f"Brake {'ON' if br_on else 'OFF'}", fill=muted, font=font_sm)
+            d.text((side_x + 222, y_hud + 28), f"Brake {car['brake'][i]}%", fill=muted, font=font_sm)
             d.rectangle((side_x + 292, y_hud + 31, side_x + 372, y_hud + 39), fill=(48, 56, 70))
-            if br_on:
-                d.rectangle((side_x + 292, y_hud + 31, side_x + 372, y_hud + 39), fill=(225, 6, 0))
+            d.rectangle((side_x + 292, y_hud + 31, side_x + 292 + int(0.8 * car["brake"][i]), y_hud + 39),
+                        fill=(225, 6, 0))
         frames.append(im.quantize(colors=128))
 
     buf = io.BytesIO()
