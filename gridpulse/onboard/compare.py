@@ -73,6 +73,14 @@ def project_onto(ref: pd.DataFrame, other: pd.DataFrame, window: float = 0.08) -
     return np.maximum.accumulate(own_d + correction)  # a car never goes backwards along the lap
 
 
+def aligned_distance(ref: pd.DataFrame, other: pd.DataFrame) -> np.ndarray:
+    """Place `other`'s telemetry samples onto `ref`'s lap-distance scale."""
+    ref_d = ref["Distance"].to_numpy(dtype=float)
+    if {"X", "Y"} <= set(ref.columns) and {"X", "Y"} <= set(other.columns):
+        return project_onto(ref, other)
+    return other["Distance"].to_numpy(dtype=float) * (ref_d.max() / other["Distance"].max())
+
+
 def align(ref: pd.DataFrame, other: pd.DataFrame, step: float = 5.0) -> pd.DataFrame:
     """Both laps on a common distance grid, with the time delta between them.
 
@@ -81,10 +89,7 @@ def align(ref: pd.DataFrame, other: pd.DataFrame, step: float = 5.0) -> pd.DataF
     `ref`'s lap length. Delta > 0 means `other` is behind `ref` at that point.
     """
     ref_d = ref["Distance"].to_numpy(dtype=float)
-    if {"X", "Y"} <= set(ref.columns) and {"X", "Y"} <= set(other.columns):
-        other_d = project_onto(ref, other)
-    else:
-        other_d = other["Distance"].to_numpy(dtype=float) * (ref_d.max() / other["Distance"].max())
+    other_d = aligned_distance(ref, other)
     grid = np.arange(0.0, ref_d.max(), step)
 
     out = pd.DataFrame({"Distance": grid})

@@ -48,18 +48,20 @@ def closing_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str]
         for column in ("Driver", "Ahead"):
             shown[column] = shown[column].map(lambda driver: names.get(driver, driver))
         shown["LapsToOneSecond"] = [
-            "Within 1 s at line" if pd.notna(n) and n == 0 else
+            "<1 s" if pd.notna(n) and n == 0 else
             f"~{int(n)} laps" if pd.notna(n) and (not race.distance_known or n <= race.total_laps - lap) else
-            "Not before finish" if pd.notna(n) else "Not closing"
+            "After finish" if pd.notna(n) else "No gain"
             for n in shown["LapsToOneSecond"]
         ]
+        shown["Gap"] = shown["Gap"].round(2)
+        shown["ClosingPerLap"] = shown["ClosingPerLap"].round(2)
         st.dataframe(
-            shown.rename(columns={"Ahead": "Car ahead", "Gap": "Gap at line (s)",
-                                  "ClosingPerLap": "Closing (s/lap)",
-                                  "LapsToOneSecond": "To 1-second range"}),
+            shown.rename(columns={"Ahead": "Ahead", "Gap": "Gap (s)",
+                                  "ClosingPerLap": "Rate (s/lap)",
+                                  "LapsToOneSecond": "To 1 s"}),
             hide_index=True, width="stretch",
-            column_config={"Gap at line (s)": st.column_config.NumberColumn(format="%.2f"),
-                           "Closing (s/lap)": st.column_config.NumberColumn(format="%+.2f")},
+            column_config={"Gap (s)": st.column_config.NumberColumn(format="%.2f"),
+                           "Rate (s/lap)": st.column_config.NumberColumn(format="%+.2f")},
         )
 
 

@@ -3,7 +3,10 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from gridpulse.onboard.energy import driving_phases, speed_loss_windows
+from gridpulse.onboard.charts import raw_telemetry_figure, telemetry_figure
+from gridpulse.onboard.compare import align
+from gridpulse.onboard.data import DriverLap, OnboardData
+from gridpulse.onboard.energy import driving_phases, energy_zones, speed_loss_windows
 
 
 def trace(speed=(300, 298, 295, 290), throttle=100, brake=False):
@@ -86,3 +89,52 @@ def test_energy_panel_renders_measurements_and_explicit_unknowns():
     markup = "".join(h.proto.body for h in at.get("html"))
     assert "not a battery estimate" in markup and "does not confirm ERS clipping" in markup
     assert at.dataframe[0].value["Coverage (%)"].tolist() == [75.0, 75.0]
+
+
+def test_energy_zones_merge_coasting_and_map_distances():
+    telemetry = pd.DataFrame({
+        "Time": pd.to_timedelta(np.arange(8) * 0.5, unit="s"),
+        "Distance": np.arange(8) * 40.0,
+        "Speed": [250, 300, 297, 293, 288, 250, 240, 230],
+        "Throttle": [100, 100, 100, 100, 100, 0, 0, 0],
+        "Brake": [False] * 8,
+        "nGear": [7, 8, 8, 8, 8, 7, 7, 6],
+        "X": np.arange(8) * 40.0,
+        "Y": np.zeros(8),
+    })
+    zones = energy_zones(telemetry, distance_map=(telemetry["Distance"].to_numpy(), telemetry["Distance"].to_numpy() * 1.1))
+    assert len(zones["speed_loss"]) == 1
+    assert zones["speed_loss"].iloc[0]["StartM"] == pytest.approx(44.0)
+    assert len(zones["coasting"]) == 1
+    assert zones["coasting"].iloc[0]["StartM"] == pytest.approx(220.0)
+    assert zones["coasting"].iloc[0]["EndM"] == pytest.approx(308.0)
+
+
+def test_gear_traces_use_discrete_steps_and_energy_overlays_annotate_charts():
+    tel = pd.DataFrame({
+        "Time": pd.to_timedelta(np.arange(8) * 0.5, unit="s"),
+        "Distance": np.arange(8) * 40.0,
+        "Speed": [250, 300, 297, 293, 288, 250, 240, 230],
+        "Throttle": [100, 100, 100, 100, 100, 0, 0, 0],
+        "Brake": [False] * 8,
+        "nGear": [7, 8, 8, 8, 8, 7, 7, 6],
+        "X": np.arange(8) * 40.0,
+        "Y": np.zeros(8),
+    })
+    lap = DriverLap("VER", "Red Bull", pd.Timedelta(seconds=3.5),
+                    (pd.Timedelta(seconds=1), pd.Timedelta(seconds=1), pd.Timedelta(seconds=1.5)),
+                    "SOFT", 1, 1, tel, "#3671C6")
+    other = DriverLap("NOR", "McLaren", pd.Timedelta(seconds=3.6),
+                      (pd.Timedelta(seconds=1.1), pd.Timedelta(seconds=1), pd.Timedelta(seconds=1.5)),
+                      "SOFT", 1, 2, tel, "#FF8000")
+    data = OnboardData("2026 Test", "Qualifying", lap, other,
+                       pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"]), 0.0)
+    aligned = align(tel, tel, step=10.0)
+    main_fig = telemetry_figure(data, aligned, energy_overlays=True)
+    raw_fig = raw_telemetry_figure(data, energy_overlays=True)
+    for fig in (main_fig, raw_fig):
+        gear_shapes = [trace.line.shape for trace in fig.data if trace.hovertemplate and "gear " in trace.hovertemplate]
+        assert gear_shapes and set(gear_shapes) == {"hv"}
+        names = {trace.name for trace in fig.data}
+        assert {"Speed loss (full throttle)", "Lifted, no brake"} <= names
+        assert len(fig.layout.shapes) >= 2

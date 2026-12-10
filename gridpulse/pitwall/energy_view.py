@@ -42,8 +42,9 @@ def render(data: OnboardData, labels: tuple[str, str]) -> None:
         for phase, color in zip(PHASES, ("#16A34A", "#E10600", "#F5B700", "#888888")):
             fig.add_bar(y=table.Lap, x=table[phase], name=phase, orientation="h", marker_color=color,
                         hovertemplate="%{y}<br>%{x:.2f} s<extra>%{fullData.name}</extra>")
-        fig.update_layout(barmode="stack", height=240, margin=dict(l=0, r=0, t=5, b=0),
-                          xaxis_title="Observed seconds", legend=dict(orientation="h"))
+        fig.update_layout(barmode="stack", height=250, margin=dict(l=0, r=0, t=35, b=5),
+                          xaxis_title="Observed seconds",
+                          legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0))
         st.plotly_chart(fig, width="stretch", key="ob_energy_phases")
         st.dataframe(table, hide_index=True, width="stretch")
         st.caption("Both sample endpoints must agree: full throttle ≥98%; lifted/no brake ≤5% throttle "

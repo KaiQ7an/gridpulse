@@ -116,3 +116,75 @@ def test_retention_is_bounded(tmp_path, race):
         store.publish(key, replace(race, live_observed_at=ZERO + pd.Timedelta(seconds=second)), 0.1)
     assert store.read(key, ZERO) is None
     assert store.read(key, ZERO + pd.Timedelta(seconds=330)) is not None
+
+
+def test_collector_uses_incremental_cursors_without_duplicating_rows(tmp_path, monkeypatch):
+    from test_openf1_race import T0, at, fake_api
+
+    calls = []
+    phase = {"step": 1}
+
+    def tracking_api(endpoint, cache=True, refresh=False, api_key=None, **params):
+        calls.append((endpoint, dict(params)))
+        if endpoint == "session_result":
+            return []
+        if phase["step"] == 1:
+            rows = fake_api(endpoint, **params)
+            if endpoint == "laps":
+                rows.append({"driver_number": 1, "lap_number": 6, "date_start": at(510),
+                             "lap_duration": None, "duration_sector_1": None,
+                             "duration_sector_2": None, "duration_sector_3": None, "is_pit_out_lap": False})
+            elif endpoint == "position":
+                return [{"driver_number": 1, "date": at(100), "position": 1},
+                        {"driver_number": 44, "date": at(100), "position": 2}]
+            elif endpoint == "race_control":
+                return [{"date": at(60), "category": "Flag", "flag": "GREEN", "scope": "Track",
+                         "sector": None, "message": "GREEN LIGHT", "lap_number": 1}]
+            return rows
+        if phase["step"] == 2:
+            if endpoint == "laps":
+                assert params.get("lap_number>") == 5
+                return [
+                    {"driver_number": 1, "lap_number": 6, "date_start": at(510),
+                     "lap_duration": 89.5, "duration_sector_1": 29.5,
+                     "duration_sector_2": 30.0, "duration_sector_3": 30.0, "is_pit_out_lap": False},
+                    {"driver_number": 44, "lap_number": 6, "date_start": at(511),
+                     "lap_duration": 90.5, "duration_sector_1": 30.0,
+                     "duration_sector_2": 30.2, "duration_sector_3": 30.3, "is_pit_out_lap": False},
+                ]
+            if endpoint == "position":
+                assert "date>" in params
+                return [
+                    {"driver_number": 1, "date": at(100), "position": 1},  # 1s overlap duplicate
+                    {"driver_number": 44, "date": at(550), "position": 1},
+                    {"driver_number": 1, "date": at(550), "position": 2},
+                ]
+            if endpoint == "race_control":
+                assert "date>" in params
+                return [{"date": at(60), "category": "Flag", "flag": "GREEN", "scope": "Track",
+                         "sector": None, "message": "GREEN LIGHT", "lap_number": 1}]
+            return fake_api(endpoint, **params) if endpoint in ("stints",) else []
+        return fake_api(endpoint, **params) if endpoint == "stints" else []
+
+    monkeypatch.setattr(openf1, "get", tracking_api)
+    store = SnapshotStore(tmp_path / "live.sqlite3")
+    cursor = {}
+
+    first = collect_once(2026, 1, "R", str(T0), 58, "tok", store, cursor=cursor)
+    assert first["incremental"] is False
+
+    phase["step"] = 2
+    calls.clear()
+    second = collect_once(2026, 1, "R", str(T0), 58, "tok", store, cursor=cursor)
+    assert second["incremental"] is True
+    fetched_endpoints = [ep for ep, _ in calls]
+    assert "drivers" not in fetched_endpoints and "meetings" not in fetched_endpoints
+    assert "starting_grid" not in fetched_endpoints
+
+    phase["step"] = 3  # empty delta cycle must preserve already accumulated race state
+    third = collect_once(2026, 1, "R", str(T0), 58, "tok", store, cursor=cursor)
+    assert third["incremental"] is True
+    race = store.read(session_key(2026, 1, "R", str(T0)), pd.Timestamp.now(tz="UTC") + pd.Timedelta(seconds=1))
+    assert race.live_lap == 6
+    assert len(race.messages) == 1
+    assert race.laps[race.laps["LapNumber"] == 6]["Position"].notna().all()

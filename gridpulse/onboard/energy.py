@@ -49,14 +49,9 @@ def driving_phases(telemetry: pd.DataFrame, max_gap: float = 1.0) -> pd.DataFram
     return pd.DataFrame(rows, columns=COLUMNS)
 
 
-def speed_loss_windows(phases: pd.DataFrame, min_seconds: float = 1.0,
-                       min_loss_kmh: float = 5.0) -> pd.DataFrame:
-    """Report peak-to-end speed loss in full-throttle runs, without attributing a cause.
-
-    A run may fluctuate between samples. Only its net loss is reported, rather
-    than labelling each noisy speed change as ERS clipping.
-    """
-    columns = ["StartM", "EndM", "Seconds", "SpeedLossKmh"]
+def _loss_runs(phases: pd.DataFrame, min_seconds: float = 1.0,
+               min_loss_kmh: float = 5.0) -> pd.DataFrame:
+    columns = ["StartM", "EndM", "StartS", "EndS", "Seconds", "SpeedLossKmh"]
     runs, run = [], []
 
     def finish():
@@ -70,6 +65,7 @@ def speed_loss_windows(phases: pd.DataFrame, min_seconds: float = 1.0,
         loss = tail[0].StartSpeed - tail[-1].EndSpeed
         if seconds >= min_seconds and loss >= min_loss_kmh:
             runs.append({"StartM": tail[0].StartM, "EndM": tail[-1].EndM,
+                         "StartS": tail[0].StartS, "EndS": tail[-1].EndS,
                          "Seconds": seconds, "SpeedLossKmh": loss})
 
     for row in phases.itertuples():
@@ -84,3 +80,43 @@ def speed_loss_windows(phases: pd.DataFrame, min_seconds: float = 1.0,
         run.append(row)
     finish()
     return pd.DataFrame(runs, columns=columns)
+
+
+def speed_loss_windows(phases: pd.DataFrame, min_seconds: float = 1.0,
+                       min_loss_kmh: float = 5.0) -> pd.DataFrame:
+    """Report peak-to-end speed loss in full-throttle runs, without attributing a cause.
+
+    A run may fluctuate between samples. Only its net loss is reported, rather
+    than labelling each noisy speed change as ERS clipping.
+    """
+    return _loss_runs(phases, min_seconds, min_loss_kmh)[["StartM", "EndM", "Seconds", "SpeedLossKmh"]]
+
+
+def _merge_contiguous(spans: pd.DataFrame) -> pd.DataFrame:
+    columns = ["StartM", "EndM", "StartS", "EndS", "Seconds"]
+    merged = []
+    for row in spans.itertuples():
+        if merged and row.StartS == merged[-1]["EndS"] and row.StartM == merged[-1]["EndM"]:
+            merged[-1]["EndM"] = float(row.EndM)
+            merged[-1]["EndS"] = float(row.EndS)
+            merged[-1]["Seconds"] += float(row.Seconds)
+        else:
+            merged.append({"StartM": float(row.StartM), "EndM": float(row.EndM),
+                           "StartS": float(row.StartS), "EndS": float(row.EndS),
+                           "Seconds": float(row.Seconds)})
+    return pd.DataFrame(merged, columns=columns)
+
+
+def energy_zones(telemetry: pd.DataFrame,
+                 distance_map: tuple[np.ndarray, np.ndarray] | None = None) -> dict[str, pd.DataFrame]:
+    """Contiguous coasting and full-throttle speed-loss spans, optionally mapped to reference distance."""
+    phases = driving_phases(telemetry)
+    coasting = _merge_contiguous(phases[phases["Phase"] == "Lifted, no brake"])
+    speed_loss = _loss_runs(phases)
+    if distance_map is not None:
+        own_d, aligned_d = distance_map
+        for frame in (coasting, speed_loss):
+            if not frame.empty and len(own_d) and len(aligned_d):
+                frame["StartM"] = np.interp(frame["StartM"], own_d, aligned_d)
+                frame["EndM"] = np.interp(frame["EndM"], own_d, aligned_d)
+    return {"coasting": coasting, "speed_loss": speed_loss}

@@ -325,26 +325,121 @@ def _live_results_frame(drivers: pd.DataFrame, position: pd.DataFrame, laps: pd.
     )
 
 
+_CURSOR_KEYS = {
+    "pit": ("driver_number", "date", "lap_number"),
+    "race_control": ("date", "category", "message"),
+    "weather": ("date",),
+    "team_radio": ("date", "driver_number", "recording_url"),
+    "position": ("driver_number", "date"),
+}
+
+
+def _row_key(row: dict, fields: tuple[str, ...]):
+    key = tuple(row.get(f) for f in fields)
+    return key if any(v is not None for v in key) else json.dumps(row, sort_keys=True)
+
+
+def _max_iso_utc(rows: list[dict]) -> pd.Timestamp | None:
+    dates = [r.get("date") for r in rows if r.get("date")]
+    if not dates:
+        return None
+    parsed = pd.to_datetime(dates, utc=True, format="ISO8601", errors="coerce").dropna()
+    return parsed.max() if not parsed.empty else None
+
+
+def _cursor_get_laps(sk: int, bucket: dict, *, api_key: str | None) -> tuple[list[dict], int, bool]:
+    by_key = bucket.setdefault("laps", {})
+    params = {"session_key": sk}
+    incremental = bool(by_key)
+    if incremental:
+        open_laps = [int(r["lap_number"]) for r in by_key.values()
+                     if r.get("lap_number") is not None and pd.isna(r.get("lap_duration"))]
+        resume = min(open_laps) if open_laps else max(
+            (int(r["lap_number"]) for r in by_key.values() if r.get("lap_number") is not None),
+            default=1,
+        )
+        params["lap_number>"] = max(0, resume - 1)
+    fresh = get("laps", cache=False, refresh=True, api_key=api_key, **params)
+    for row in fresh:
+        dnum, lap_no = row.get("driver_number"), row.get("lap_number")
+        if dnum is not None and lap_no is not None:
+            by_key[(int(dnum), int(lap_no))] = dict(row)
+    return list(by_key.values()), len(fresh), incremental
+
+
+def _cursor_get_date(endpoint: str, sk: int, bucket: dict, *, api_key: str | None) -> tuple[list[dict], int, bool]:
+    state = bucket.setdefault(endpoint, {"by_key": {}, "last_ts": None})
+    params = {"session_key": sk}
+    incremental = state["last_ts"] is not None
+    if incremental:
+        params["date>"] = (state["last_ts"] - pd.Timedelta(seconds=1)).isoformat()
+    fresh = get(endpoint, cache=False, refresh=True, api_key=api_key, **params)
+    fields = _CURSOR_KEYS[endpoint]
+    for row in fresh:
+        state["by_key"][_row_key(row, fields)] = dict(row)
+    if newest := _max_iso_utc(fresh):
+        state["last_ts"] = newest if state["last_ts"] is None else max(state["last_ts"], newest)
+    return list(state["by_key"].values()), len(fresh), incremental
+
+
 def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
-               refresh: bool = False, live: bool = False, api_key: str | None = None) -> dict:
+               refresh: bool = False, live: bool = False, api_key: str | None = None,
+               cursor: dict | None = None) -> dict:
     """Everything `pitwall.data` needs for one race (or sprint), from OpenF1."""
-    session = find_session(year, race_date_utc, session_name, api_key=api_key)
+    use_cursor = cursor is not None and live
+    if use_cursor:
+        skey = ("session", int(year), str(race_date_utc), session_name)
+        session = cursor.get(skey) or find_session(year, race_date_utc, session_name, api_key=api_key)
+        cursor[skey] = session
+    else:
+        session = find_session(year, race_date_utc, session_name, api_key=api_key)
     sk = session["session_key"]
     t0 = pd.Timestamp(session["date_start"]).tz_convert(None)
     cache_dynamic = not (refresh or live)
 
-    meeting = (get("meetings", api_key=api_key, meeting_key=session["meeting_key"]) or [{}])[0]
-    drivers = pd.DataFrame(get("drivers", api_key=api_key, session_key=sk)).drop_duplicates("driver_number")
-    laps = pd.DataFrame(get("laps", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    if laps.empty:
-        raise OpenF1Error("OpenF1 has no lap data for this race yet")
-    stints = pd.DataFrame(get("stints", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    pits = pd.DataFrame(get("pit", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    result = pd.DataFrame(get("session_result", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    rc = pd.DataFrame(get("race_control", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    weather = pd.DataFrame(get("weather", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    radio = pd.DataFrame(get("team_radio", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-    position = pd.DataFrame(get("position", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+    if use_cursor:
+        bucket = cursor.setdefault(sk, {})
+        meeting = bucket.get("meeting")
+        if meeting is None:
+            meeting = (get("meetings", api_key=api_key, meeting_key=session["meeting_key"]) or [{}])[0]
+            bucket["meeting"] = meeting
+        driver_rows = bucket.get("drivers")
+        if not driver_rows:
+            driver_rows = get("drivers", api_key=api_key, session_key=sk)
+            if driver_rows:
+                bucket["drivers"] = driver_rows
+        drivers = pd.DataFrame(driver_rows).drop_duplicates("driver_number")
+        lap_rows, lap_fetched, lap_inc = _cursor_get_laps(sk, bucket, api_key=api_key)
+        laps = pd.DataFrame(lap_rows)
+        if laps.empty:
+            raise OpenF1Error("OpenF1 has no lap data for this race yet")
+        stint_rows = get("stints", cache=False, refresh=True, api_key=api_key, session_key=sk)
+        result_rows = get("session_result", cache=False, refresh=True, api_key=api_key, session_key=sk)
+        pit_rows, pit_fetched, pit_inc = _cursor_get_date("pit", sk, bucket, api_key=api_key)
+        rc_rows, rc_fetched, rc_inc = _cursor_get_date("race_control", sk, bucket, api_key=api_key)
+        wx_rows, wx_fetched, wx_inc = _cursor_get_date("weather", sk, bucket, api_key=api_key)
+        radio_rows, radio_fetched, radio_inc = _cursor_get_date("team_radio", sk, bucket, api_key=api_key)
+        pos_rows, pos_fetched, pos_inc = _cursor_get_date("position", sk, bucket, api_key=api_key)
+        stints, pits, result = pd.DataFrame(stint_rows), pd.DataFrame(pit_rows), pd.DataFrame(result_rows)
+        rc, weather, radio, position = pd.DataFrame(rc_rows), pd.DataFrame(wx_rows), pd.DataFrame(radio_rows), pd.DataFrame(pos_rows)
+        cursor["last_stats"] = {
+            "incremental": any((lap_inc, pit_inc, rc_inc, wx_inc, radio_inc, pos_inc)),
+            "fetched_rows": (lap_fetched + len(stint_rows) + len(result_rows)
+                             + pit_fetched + rc_fetched + wx_fetched + radio_fetched + pos_fetched),
+        }
+    else:
+        meeting = (get("meetings", api_key=api_key, meeting_key=session["meeting_key"]) or [{}])[0]
+        drivers = pd.DataFrame(get("drivers", api_key=api_key, session_key=sk)).drop_duplicates("driver_number")
+        laps = pd.DataFrame(get("laps", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        if laps.empty:
+            raise OpenF1Error("OpenF1 has no lap data for this race yet")
+        stints = pd.DataFrame(get("stints", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        pits = pd.DataFrame(get("pit", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        result = pd.DataFrame(get("session_result", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        rc = pd.DataFrame(get("race_control", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        weather = pd.DataFrame(get("weather", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        radio = pd.DataFrame(get("team_radio", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        position = pd.DataFrame(get("position", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
 
     abbr = dict(zip(drivers["driver_number"], drivers["name_acronym"]))
     team = dict(zip(drivers["driver_number"], drivers["team_name"]))
@@ -440,7 +535,12 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
                 "LastName": [str(last.get(n, "")).title() for n in result["driver_number"]],
             }
         ).join(_classification(result))
-    grid = starting_grid(session, session_name, api_key=api_key)
+    if use_cursor:
+        if "grid" not in bucket:
+            bucket["grid"] = starting_grid(session, session_name, api_key=api_key)
+        grid = bucket["grid"]
+    else:
+        grid = starting_grid(session, session_name, api_key=api_key)
     results["GridPosition"] = pd.to_numeric(results["DriverNumber"], errors="coerce").map(grid)
     results = results.sort_values("Position", na_position="last").reset_index(drop=True)
 

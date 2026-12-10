@@ -1,11 +1,14 @@
 """Loading FastF1 sessions with a local, gitignored cache."""
 
+import builtins
 import json
+import os
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 import fastf1
-from fastf1.exceptions import DataNotLoadedError
+from fastf1.exceptions import DataNotLoadedError, F1AuthError
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CACHE_DIR = PROJECT_ROOT / "cache"
@@ -21,6 +24,19 @@ def enable_cache() -> None:
     fastf1.set_log_level("ERROR")
 
 
+@contextmanager
+def _no_auth_prompt():
+    if os.environ.get("F1_USERNAME") and os.environ.get("F1_PASSWORD"):
+        yield
+        return
+    original = builtins.input
+    builtins.input = lambda *_args, **_kwargs: (_ for _ in ()).throw(EOFError())
+    try:
+        yield
+    finally:
+        builtins.input = original
+
+
 def load_session(year: int, event: str | int, kind: str = "R", telemetry: bool = False):
     """Load a session (e.g. kind="R" race, "Q" qualifying) with laps and results.
 
@@ -29,10 +45,11 @@ def load_session(year: int, event: str | int, kind: str = "R", telemetry: bool =
     """
     enable_cache()
     session = fastf1.get_session(year, event, kind)
-    session.load(laps=True, telemetry=telemetry, weather=True, messages=True)
     try:
+        with _no_auth_prompt():
+            session.load(laps=True, telemetry=telemetry, weather=True, messages=True)
         session.laps  # noqa: B018 (FastF1 logs a warning and carries on when timing fails; fail loudly instead)
-    except DataNotLoadedError:
+    except (DataNotLoadedError, F1AuthError):
         raise TimingUnavailable(
             f"F1's live-timing archive didn't return timing data for {session.event['EventName']} "
             f"{session.name}. The archive may be refusing requests for now; sessions opened before "

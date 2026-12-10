@@ -43,3 +43,26 @@ def test_quality_fallback_renders_available_traces_without_spatial_conclusions(m
     assert not page.exception and any("Showing available controls" in w.value for w in page.warning)
     assert any(c.key == "ob_tel_raw" for c in page.get("plotly_chart"))
     assert not any(c.key == "ob_map" for c in page.get("plotly_chart"))
+
+
+def test_load_session_converts_auth_prompt_or_error_to_timing_unavailable(monkeypatch):
+    from types import SimpleNamespace
+
+    import fastf1
+    from fastf1.exceptions import F1AuthError
+
+    from gridpulse import session
+
+    def fake_load(**_kwargs):
+        try:
+            input("F1 account email: ")
+        except EOFError as exc:
+            raise F1AuthError("No F1 account credentials entered.") from exc
+
+    fake_session = SimpleNamespace(event={"EventName": "Test GP"}, name="Qualifying", load=fake_load)
+    monkeypatch.setattr(session, "enable_cache", lambda: None)
+    monkeypatch.setattr(fastf1, "get_session", lambda *args: fake_session)
+    monkeypatch.delenv("F1_USERNAME", raising=False)
+    monkeypatch.delenv("F1_PASSWORD", raising=False)
+    with pytest.raises(session.TimingUnavailable, match="Test GP"):
+        session.load_session(2026, 23, "Q", telemetry=True)

@@ -145,7 +145,7 @@ def comparison_actions(data: OnboardData, year: int, round_number: int, kind: st
                            icon=":material/download:", on_click="ignore", key="ob_export")
     st.caption("CSV: original samples on each lap's elapsed clock; blanks mean unavailable. "
                "Speed in km/h, distance in m, elapsed time in s; brake is on/off. "
-               "Gear curves are rounded for display; sampled values are unchanged.")
+               "Gear transitions step between observed discrete samples.")
 
 
 def render() -> None:
@@ -175,9 +175,10 @@ def render() -> None:
     rounds = races["RoundNumber"].astype(int).tolist()
     if requested_round in rounds:
         ss.ob_event = rounds.index(requested_round)
-    if ss.get("ob_event", 0) >= len(races):
+    ss.setdefault("ob_event", len(races) - 1)
+    if ss["ob_event"] >= len(races):
         ss.ob_event = len(races) - 1
-    i = st.sidebar.selectbox("Event", range(len(races)), index=len(races) - 1, format_func=lambda i: labels[i], key="ob_event")
+    i = st.sidebar.selectbox("Event", range(len(races)), format_func=lambda i: labels[i], key="ob_event")
     round_number = int(races.loc[i, "RoundNumber"])
     if incoming and params.get("session") in SESSION_NAMES:
         ss.ob_session = params["session"]
@@ -216,7 +217,10 @@ def render() -> None:
                 ss.ob_b = requested[1]
     if invalid_drivers:
         st.sidebar.caption(f"Driver code not in this session: {', '.join(invalid_drivers)}.")
-    mode = st.sidebar.segmented_control("Comparison", ["Fastest laps", "Choose laps"], default="Fastest laps",
+    ss.setdefault("ob_mode", "Fastest laps")
+    if ss["ob_mode"] not in ("Fastest laps", "Choose laps"):
+        ss.ob_mode = "Fastest laps"
+    mode = st.sidebar.segmented_control("Comparison", ["Fastest laps", "Choose laps"],
                                         key="ob_mode", required=True)
     a, b = pick_drivers(drivers, allow_same=mode == "Choose laps")
     request_key, lap_request = ss.pop("ob_requested_laps", (None, {}))
@@ -270,6 +274,10 @@ def render() -> None:
     comparison_overview(data, (a, b))
     comparison_actions(data, year, round_number, kind)
 
+    show_energy = False
+    if year == 2026:
+        show_energy = st.toggle("Highlight 2026 coasting & full-throttle speed-loss zones",
+                                value=True, key="ob_energy_overlay")
     issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
               for issue in comparison_issues(lap.telemetry)]
     if issues:
@@ -278,7 +286,8 @@ def render() -> None:
         with st.expander("Data quality details"):
             for issue in issues:
                 st.caption(issue)
-        st.plotly_chart(charts.readable(raw_telemetry_figure(data), display_names), width="stretch", key="ob_tel_raw")
+        st.plotly_chart(charts.readable(raw_telemetry_figure(data, energy_overlays=show_energy), display_names),
+                        width="stretch", key="ob_tel_raw")
         if year == 2026:
             energy_view.render(data, (a, b))
         return
@@ -287,6 +296,12 @@ def render() -> None:
     sectors = minisectors(aligned)
     corners = corner_speeds(data.ref.telemetry, data.other.telemetry, data.corners)
     gap = (data.other.lap_time - data.ref.lap_time).total_seconds()
+    sector_gaps = [
+        (o - r).total_seconds() if pd.notna(o) and pd.notna(r) else float("nan")
+        for r, o in zip(data.ref.sectors, data.other.sectors)
+    ]
+    ui.insight(summarise(a, b, gap, sector_gaps, corners))
+
     won = int((sectors["Faster"] == "ref").sum())
     sector_stats = [
         ui.stat(f"Sector {n + 1}",
@@ -300,12 +315,6 @@ def render() -> None:
         ui.stat("Mini-sectors", f"{a} {won} · {b} {len(sectors) - won}"),
     ])
 
-    sector_gaps = [
-        (o - r).total_seconds() if pd.notna(o) and pd.notna(r) else float("nan")
-        for r, o in zip(data.ref.sectors, data.other.sectors)
-    ]
-    ui.insight(summarise(a, b, gap, sector_gaps, corners))
-
     marks = sector_distances(data.ref.telemetry, data.ref.sectors)
     lap_len = float(aligned["Distance"].max())
     bounds = [0.0, *marks, lap_len]
@@ -318,12 +327,19 @@ def render() -> None:
             ui.label("Telemetry")
             zoom = st.segmented_control("Zoom", list(ranges), key="ob_zoom", required=True, default="Full lap",
                                         label_visibility="collapsed")
-        ui.note("Top panel: the gap along the lap, shaded in the colour of whoever is ahead. "
+        note = ("Top panel: the gap along the lap, shaded in the colour of whoever is ahead. "
                 "Dotted lines mark corners, solid lines the sector boundaries.")
+        if show_energy:
+            note += " Shaded bands on Speed/Throttle mark observed full-throttle speed loss and coasting."
+        ui.note(note)
         if data.comparison_colors:
             ui.note(f"Comparison colours: {a} is blue; {b} is orange. "
                     f"The gap is above zero for {a}, below for {b}.")
-        st.plotly_chart(charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom)), display_names), width="stretch", key="ob_tel")
+        st.plotly_chart(
+            charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom), energy_overlays=show_energy),
+                            display_names),
+            width="stretch", key="ob_tel",
+        )
 
     if year == 2026:
         energy_view.render(data, (a, b))

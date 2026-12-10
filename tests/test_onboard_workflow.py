@@ -85,3 +85,15 @@ def test_export_keeps_sample_timing_and_unknown_controls_without_mutating_data()
     assert ref.ElapsedSeconds.iloc[-1] == 120 and other.ElapsedSeconds.iloc[-1] == 122
     assert csv.Driver.eq("VER").all() and csv.Source.eq(data.source).all()
     pd.testing.assert_frame_equal(data.ref.telemetry, original)
+
+
+def test_2026_onboard_renders_energy_overlay_toggle(monkeypatch):
+    weekend = LapWeekend()
+    page = page_for(monkeypatch, weekend)
+    page.query_params["year"] = "2026"
+    page.run()
+    assert not page.exception
+    toggle = page.toggle(key="ob_energy_overlay")
+    assert toggle.value is True
+    toggle.set_value(False).run()
+    assert not page.exception and page.toggle(key="ob_energy_overlay").value is False

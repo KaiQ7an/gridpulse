@@ -34,13 +34,19 @@ def writer_lock(store, key):
             fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def collect_once(year, round_number, kind, start, laps, api_key, store):
+def collect_once(year, round_number, kind, start, laps, api_key, store, *, cursor: dict | None = None):
     begin = time.monotonic()
-    parts = openf1.race_parts(year, pd.Timestamp(start), SESSIONS[kind], refresh=True, live=True, api_key=api_key)
+    kwargs = {"refresh": True, "live": True, "api_key": api_key}
+    if cursor is not None:
+        kwargs["cursor"] = cursor
+    parts = openf1.race_parts(year, pd.Timestamp(start), SESSIONS[kind], **kwargs)
     parts.update(session_name=SESSIONS[kind], race_utc=pd.Timestamp(start))
     race = build_live_race(year, round_number, parts, scheduled_laps=laps)
     race.live_observed_at = pd.Timestamp.now(tz="UTC")
-    return store.publish(session_key(year, round_number, kind, start), race, time.monotonic() - begin)
+    published = store.publish(session_key(year, round_number, kind, start), race, time.monotonic() - begin)
+    if cursor and "last_stats" in cursor:
+        published.update(cursor["last_stats"])
+    return published
 
 
 def add_arguments(parser):
@@ -67,10 +73,12 @@ def run(args):
 
 
 def _run_loop(args, start, token, store):
+    cursor: dict | None = None if args.once else {}
     try:
         while True:
             try:
-                result = collect_once(args.year, args.round_number, args.session, start.isoformat(), args.laps, token, store)
+                result = collect_once(args.year, args.round_number, args.session, start.isoformat(),
+                                      args.laps, token, store, cursor=cursor)
                 print(json.dumps(result), flush=True)
             except Exception as exc:
                 # Never echo request headers, tokens or raw provider responses.

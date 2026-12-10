@@ -6,8 +6,9 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
 from gridpulse import plotstyle
-from gridpulse.onboard.compare import rotate
+from gridpulse.onboard.compare import aligned_distance, rotate
 from gridpulse.onboard.data import OnboardData
+from gridpulse.onboard.energy import energy_zones
 from gridpulse.season.tours import corner_measurements
 from gridpulse.style import FALLBACK_TEAM_COLOR
 
@@ -53,7 +54,42 @@ def _brake_band(fig, x, brake, label, color, lane, row, unit, max_gap=None):
                      title_text="Brake", showgrid=False, zeroline=False, fixedrange=True, row=row, col=1)
 
 
-def raw_telemetry_figure(data: OnboardData) -> go.Figure:
+def _add_energy_overlays(fig: go.Figure, data: OnboardData, *, x_axis: str,
+                         speed_row: int, throttle_row: int) -> None:
+    """Shade measured full-throttle speed-loss and high-speed coasting spans onto telemetry panels."""
+    other_map = None
+    if (x_axis == "M" and not data.ref.telemetry.empty and not data.other.telemetry.empty
+            and {"Distance"} <= set(data.ref.telemetry.columns) and {"Distance"} <= set(data.other.telemetry.columns)):
+        other_map = (data.other.telemetry["Distance"].to_numpy(dtype=float),
+                     aligned_distance(data.ref.telemetry, data.other.telemetry))
+    start_col, end_col = f"Start{x_axis}", f"End{x_axis}"
+    has_loss = has_coast = False
+    for lap, color, dmap in ((data.ref, data.colors[0], None), (data.other, data.colors[1], other_map)):
+        zones = energy_zones(lap.telemetry, distance_map=dmap)
+        for row in zones["speed_loss"].itertuples():
+            fig.add_vrect(
+                x0=getattr(row, start_col), x1=getattr(row, end_col), row=speed_row, col=1,
+                fillcolor=_rgba(color, 0.12), line=dict(color=_rgba(color, 0.45), width=1, dash="dot"),
+                layer="below",
+            )
+            has_loss = True
+        for row in zones["coasting"].itertuples():
+            fig.add_vrect(
+                x0=getattr(row, start_col), x1=getattr(row, end_col), row=throttle_row, col=1,
+                fillcolor=_rgba(color, 0.14), line_width=0, layer="below",
+            )
+            has_coast = True
+    if has_loss:
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Speed loss (full throttle)",
+                                 marker=dict(symbol="square", size=10, color="rgba(225,6,0,0.35)")),
+                      row=speed_row, col=1)
+    if has_coast:
+        fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Lifted, no brake",
+                                 marker=dict(symbol="square", size=10, color="rgba(245,183,0,0.45)")),
+                      row=throttle_row, col=1)
+
+
+def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) -> go.Figure:
     """Controls by each lap's elapsed time; gaps are never connected or spatially aligned."""
     fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.035,
                         row_heights=[0.44, 0.28, 0.09, 0.19])
@@ -76,10 +112,12 @@ def raw_telemetry_figure(data: OnboardData) -> go.Figure:
             value_format = {"Speed": "%{y:.0f} km/h", "Throttle": "%{y:.0f}%", "nGear": "gear %{y:.0f}"}[channel]
             fig.add_scatter(x=xs, y=ys, name=label, legendgroup=label, showlegend=row == 1,
                             mode="lines", connectgaps=False, line=dict(color=color, width=2.3,
-                            shape="spline" if channel == "nGear" else "linear", smoothing=1.3),
+                            shape="hv" if channel == "nGear" else "linear"),
                             hovertemplate=f"<b>{label}</b><br>%{{x:.3f}} s<br>{value_format}<extra></extra>", row=row, col=1)
             fig.update_yaxes(title_text={"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake", "nGear": "Gear"}[channel],
                              row=row, col=1)
+    if energy_overlays:
+        _add_energy_overlays(fig, data, x_axis="S", speed_row=1, throttle_row=2)
     fig.update_xaxes(title_text="Elapsed lap time (s) · no position alignment", row=4, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=4, col=1)
     fig.update_layout(height=620, barmode="overlay", hovermode="x unified", margin=dict(l=10, r=10, t=35, b=10),
@@ -94,7 +132,8 @@ def _rgba(hex_color: str, alpha: float) -> str:
     return f"rgba({r},{g},{b},{alpha})"
 
 
-def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (), x_range=None) -> go.Figure:
+def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (), x_range=None,
+                     *, energy_overlays: bool = False) -> go.Figure:
     """Gap, speed, throttle, brake and gear against distance, one panel each.
 
     The gap panel is filled in the colour of whoever is ahead at that point,
@@ -142,11 +181,14 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
                 go.Scatter(
                     x=d, y=aligned[f"{prefix}{col}"], mode="lines", name=name, legendgroup=name, showlegend=row == 2,
                     line=dict(color=color, dash=dash, width=2.3,
-                              shape="spline" if col == "nGear" else "linear", smoothing=1.3),
+                              shape="hv" if col == "nGear" else "linear"),
                     hovertemplate=f"<b>{name}</b> %{{x:.0f}} m<br>{fmt}<extra></extra>",
                 ),
                 row=row, col=1,
             )
+
+    if energy_overlays:
+        _add_energy_overlays(fig, data, x_axis="M", speed_row=2, throttle_row=3)
 
     for _, c in data.corners.iterrows():
         fig.add_vline(x=c["Distance"], line=dict(color=CORNER_LINE, width=1, dash="dot"))
