@@ -257,8 +257,8 @@ test('optional close chase stays lower and keeps stable attitude through corners
   assert.ok(a.eye[1]-a.look[1] < (b.eye[1]-b.look[1])*.5);
   let previous=low.update(0,0,true);
   for(let s=.1;s<400;s+=.1){const p=low.update(s,1/120,false);
-    close(p.eye[1]-p.look[1],7.85);
-    close(Math.hypot(p.eye[0]-p.look[0],p.eye[2]-p.look[2]),Math.hypot(16,5));
+    close(p.eye[1]-p.look[1],2);
+    close(Math.hypot(p.eye[0]-p.look[0],p.eye[2]-p.look[2]),Math.hypot(12,3.2));
     assert.ok(Math.abs(p.heading-previous.heading)<.005);previous=p;
   }
 });
@@ -283,6 +283,8 @@ test('close chase frames both cars across long gaps and narrow viewports', () =>
   const norm=a=>a.map(x=>x/Math.hypot(...a));
   for(const aspect of [.7,3])for(const span of [1,40,200])for(const angle of [0,1,2]){
     const anchor=[20,3,40],p=motion.createCameraRig(curvedPath(),'close').update(100,0,true,{anchor,span,aspect,fov:42});
+    close(p.eye[1]-anchor[1],2.8);
+    close(p.look[1]-anchor[1],.8);
     const f=norm(sub(p.look,p.eye)),r=norm([-f[2],0,f[0]]);
     const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
     for(const sign of [-1,1]){

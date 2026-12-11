@@ -968,8 +968,22 @@
       tyreEl.style.borderColor = car.tyre_color;
       tyreEl.textContent = car.tyre;
       document.getElementById("gp_lbl" + i).textContent = car.label;
-      document.getElementById("gp_context" + i).textContent = (car.part ? car.part + " · " : "") + "L" + car.lap_number + " · " + fmt(car.duration)
-        + (car.sectors ? " · " + car.sectors.map((v,j)=>"S"+(j+1)+" "+(v==null?"—":v.toFixed(3))).join(" / ") : "");
+      const context = document.getElementById("gp_context" + i);
+      const identity = document.createElement("div");
+      identity.className = "lap-identity";
+      identity.textContent = (car.part ? car.part + " · " : "") + "L" + car.lap_number + " · " + fmt(car.duration);
+      context.replaceChildren(identity);
+      if (car.sectors) {
+        const sectors = document.createElement("div");
+        sectors.className = "lap-sectors";
+        car.sectors.forEach(function (value, j) {
+          const sector = document.createElement("span");
+          sector.className = "lap-sector";
+          sector.textContent = "S" + (j + 1) + " " + (value == null ? "—" : value.toFixed(3));
+          sectors.appendChild(sector);
+        });
+        context.appendChild(sectors);
+      }
     });
 
     if (chase3d) chase3d.setData(D, duelMotion);

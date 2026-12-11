@@ -379,8 +379,8 @@
 
   function createCameraRig(path, profile) {
     const close = profile === "close";
-    const backOffset = close ? 16 : 18, sideOffset = close ? 5 : 10;
-    const height = close ? 8.5 : 20.5, lookOffset = close ? 0 : -1, lookHeight = 0.65;
+    const backOffset = close ? 12 : 18, sideOffset = close ? 3.2 : 10;
+    const height = close ? 2.8 : 20.5, lookOffset = close ? 0 : -1, lookHeight = close ? 0.8 : 0.65;
     const position = [0, 0, 0], velocity = [0, 0, 0];
     let heading = 0, yawVelocity = 0, framing = 1, framingVelocity = 0, initialized = false;
     return {
@@ -391,10 +391,13 @@
         const halfFov = (subjects && subjects.fov || 42) * Math.PI / 360;
         const aspect = subjects && subjects.aspect || 16 / 9;
         const halfAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect));
-        const distance = Math.hypot(backOffset + lookOffset, sideOffset, height - lookHeight);
-        const coneRadius = distance * Math.sin(halfAngle) - (close ? Math.hypot(lookOffset,lookHeight) : 0);
+        // Close chase dollies horizontally: zoom must not turn it into another aerial camera.
+        // The horizontal distance is a conservative lower bound on the perspective fit.
+        const distance = close ? Math.hypot(backOffset, sideOffset)
+          : Math.hypot(backOffset + lookOffset, sideOffset, height - lookHeight);
+        const coneRadius = distance * Math.sin(halfAngle) - (close ? lookHeight : 0);
         const fit = radius => Math.max(1, radius / Math.max(.1,coneRadius));
-        const targetFraming = subjects ? fit(subjects.span / 2 + (close ? 6 : 12)) : 1;
+        const targetFraming = subjects ? fit(subjects.span / 2 + (close ? 4 : 12)) : 1;
         if (!initialized || snap) {
           for (let i = 0; i < 3; i++) { position[i] = target[i]; velocity[i] = 0; }
           heading = targetHeading; yawVelocity = 0;
@@ -416,10 +419,11 @@
           framing = Math.max(framing, fit(subjects.span / 2 + (close ? 4 : 5) + lag));
         }
         const fx = Math.cos(heading), fz = Math.sin(heading), rx = -fz, rz = fx;
-        // Elevated rear-quarter view. Shared anchor + fixed offsets keep pitch and roll steady.
-        return { eye: [position[0] + (-fx * backOffset + rx * sideOffset) * framing, position[1] + height * framing,
+        // Overview keeps its fixed oblique attitude. Close chase stays at car height as gaps grow.
+        const verticalScale = close ? 1 : framing;
+        return { eye: [position[0] + (-fx * backOffset + rx * sideOffset) * framing, position[1] + height * verticalScale,
                       position[2] + (-fz * backOffset + rz * sideOffset) * framing],
-          look: [position[0] + fx * lookOffset * framing, position[1] + lookHeight * framing, position[2] + fz * lookOffset * framing],
+          look: [position[0] + fx * lookOffset * framing, position[1] + lookHeight * verticalScale, position[2] + fz * lookOffset * framing],
           heading: heading };
       }
     };

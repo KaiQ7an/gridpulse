@@ -108,6 +108,8 @@ def test_evolution_marks_actual_running_windows_and_includes_lap_context():
     fig = quali_evolution_chart(q.laps, {}, ["VER"], phase_windows=windows)
     assert [(s.x0, s.x1) for s in fig.layout.shapes] == [(0., 18.), (25., 31.), (38., 47.), (54., 67.)]
     assert [a.text for a in fig.layout.annotations] == ["Q1", "Q2", "Q3"]
+    assert all(a.yref == "paper" and a.y > 1 and a.yanchor == "bottom" for a in fig.layout.annotations)
+    assert fig.layout.legend.y > max(a.y for a in fig.layout.annotations)
     assert "Q3" in fig.data[1].text[1] and "L2" in fig.data[1].text[1]
 
 

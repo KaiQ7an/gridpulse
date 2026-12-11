@@ -479,11 +479,11 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
                       fillcolor={"Q1": "rgba(59,130,246,0.07)", "Q2": "rgba(168,85,247,0.08)",
                                  "Q3": "rgba(225,6,0,0.07)"}.get(part, "rgba(128,128,128,0.06)"), layer="below")
         if part not in seen_parts:
-            fig.add_annotation(x=(window["start"]+window["end"])/2, y=1, yref="paper", text=part,
-                               showarrow=False, yanchor="top", font=dict(size=10, color="rgba(120,120,120,0.9)"))
+            fig.add_annotation(x=(window["start"]+window["end"])/2, y=1.015, yref="paper", text=part,
+                               showarrow=False, yanchor="bottom", font=dict(size=10, color="rgba(120,120,120,0.9)"))
             seen_parts.add(part)
     fig.update_layout(height=380, margin=dict(l=10, r=10, t=75, b=45),
-                      legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0, entrywidth=100))
+                      legend=dict(orientation="h", yanchor="bottom", y=1.16, x=0, entrywidth=100))
     plotstyle.apply(fig)
     fig.update_xaxes(title="Minutes into the session")
     if not valid.empty:
@@ -531,7 +531,7 @@ def quali_progression_chart(results: pd.DataFrame, colors: dict[str, str], highl
                                showarrow=False, xanchor="right", yanchor="bottom",
                                font=dict(size=10, color="#A855F7"))
     fig.update_layout(height=380, margin=dict(l=10, r=10, t=75, b=45), hovermode="closest",
-                      legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0, entrywidth=100))
+                      legend=dict(orientation="h", yanchor="bottom", y=1.16, x=0, entrywidth=100))
     plotstyle.apply(fig)
     fig.update_xaxes(title=None, type="category", categoryorder="array", categoryarray=list(parts))
     if all_times:

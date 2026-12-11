@@ -135,14 +135,14 @@ def render() -> None:
         with st.container(horizontal=True, vertical_alignment="center"):
             ui.label("Through the session")
             full_range = st.toggle("Full range", value=False, key="q_evolution_full")
-        ui.note("Valid push laps; the fastest 90% are in focus. Full range includes slower laps. "
-                + ("Shading follows session status; red-flag pauses are unshaded." if q.phase_windows
+        ui.note("Fastest 90% of valid push laps. "
+                + ("Stage shading excludes red-flag pauses." if q.phase_windows
                    else "Stage timing is unavailable for this archive."))
         st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3], full_range=full_range, phase_windows=q.phase_windows), names),
                         width="stretch", key="chart_evolution", config={"displayModeBar": False})
     with prog_col, st.container(border=True, key="card-progression"):
         ui.label("Q1 → Q2 → Q3 progression")
-        ui.note("How drivers improved across parts against the Q1 and Q2 knockout cuts. Top five highlighted.")
+        ui.note("Top five across stages, against the Q1 and Q2 knockout cuts.")
         st.plotly_chart(charts.readable(charts.quali_progression_chart(results, q.team_colors, order[:5]), names),
                         width="stretch", key="chart_progression", config={"displayModeBar": False})
 
