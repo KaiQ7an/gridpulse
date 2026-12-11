@@ -113,6 +113,20 @@
     return { colorTex: colorTex, bumpTex: bumpTex };
   }
 
+  function buildGrooveTexture(maxAniso) {
+    const canvas=document.createElement("canvas");canvas.width=128;canvas.height=512;
+    const ctx=canvas.getContext("2d"),img=ctx.createImageData(128,512),rng=makeSeededRng(7419);
+    for(let y=0;y<512;y++)for(let x=0;x<128;x++){
+      const edge=Math.sin(Math.PI*x/127)**2;
+      const patches=.65+.2*Math.sin(y*Math.PI/64)+.15*(rng()-.5);
+      const i=(y*128+x)*4;
+      img.data[i]=18;img.data[i+1]=19;img.data[i+2]=20;img.data[i+3]=Math.round(190*edge*patches);
+    }
+    ctx.putImageData(img,0,0);const tex=new THREE.CanvasTexture(canvas);
+    tex.wrapS=THREE.ClampToEdgeWrapping;tex.wrapT=THREE.RepeatWrapping;
+    tex.anisotropy=Math.min(8,maxAniso||1);setSRGBTexture(tex);return tex;
+  }
+
   function buildKerbTexture(maxAniso) {
     const cv = document.createElement("canvas");
     cv.width = 64;
@@ -149,8 +163,8 @@
       const n = (rng() - 0.5) * 12;
       const idx = i * 4;
       d[idx] = clamp(Math.round(89 + n), 72, 110);
-      d[idx + 1] = clamp(Math.round(95 + n), 78, 116);
-      d[idx + 2] = clamp(Math.round(86 + n), 70, 106);
+      d[idx + 1] = clamp(Math.round(108 + n), 90, 128);
+      d[idx + 2] = clamp(Math.round(75 + n), 60, 100);
       d[idx + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
@@ -487,16 +501,16 @@
         const vOff = i * 6;
         const leftLat = lateral(lat0, f), rightLat = lateral(lat1, f);
         positions[vOff] = f.x + f.rx * leftLat;
-        positions[vOff + 1] = f.y + y0;
+        positions[vOff + 1] = typeof y0 === "function" ? y0(f,leftLat) : f.y + y0;
         positions[vOff + 2] = f.z + f.rz * leftLat;
         positions[vOff + 3] = f.x + f.rx * rightLat;
-        positions[vOff + 4] = f.y + y1;
+        positions[vOff + 4] = typeof y1 === "function" ? y1(f,rightLat) : f.y + y1;
         positions[vOff + 5] = f.z + f.rz * rightLat;
 
         const tOff = i * 4;
-        uvs[tOff] = leftLat * uvScaleU;
+        uvs[tOff] = leftLat * uvScaleU + (o.uvOffsetU || 0);
         uvs[tOff + 1] = f.s * uvScaleV;
-        uvs[tOff + 2] = rightLat * uvScaleU;
+        uvs[tOff + 2] = rightLat * uvScaleU + (o.uvOffsetU || 0);
         uvs[tOff + 3] = f.s * uvScaleV;
 
         if (kerbed) {
@@ -535,15 +549,21 @@
       return mesh;
     }
 
-    // 1. Surrounding neutral circuit terrain apron (±28m along track corridor)
-    const vergeMat = new THREE.MeshStandardMaterial({
-      map: textures.vergeTex,
-      roughness: 0.94,
-      metalness: 0.0,
-      envMapIntensity: 0.35,
-    });
-    addRibbon(-28.0, -7.8, -0.04, -0.02, vergeMat, { uvU: 0.14, uvV: 0.14, receiveShadow: true });
-    addRibbon(7.8, 28.0, -0.02, -0.04, vergeMat, { uvU: 0.14, uvV: 0.14, receiveShadow: true });
+    // A single world-space terrain grid replaces the folded wide verge strips.
+    const terrain = GridPulseMotion.createTerrainGrid(frames, 8);
+    const groundGeo = new THREE.BufferGeometry();
+    groundGeo.setAttribute("position", new THREE.BufferAttribute(terrain.positions, 3));
+    const groundUv = new Float32Array(terrain.positions.length/3*2);
+    for(let i=0;i<terrain.positions.length/3;i++) {
+      groundUv[i*2]=terrain.positions[i*3]*.14;groundUv[i*2+1]=terrain.positions[i*3+2]*.14;
+    }
+    groundGeo.setAttribute("uv", new THREE.BufferAttribute(groundUv,2));
+    groundGeo.setIndex(new THREE.BufferAttribute(terrain.indices,1));groundGeo.computeVertexNormals();
+    const vergeMat = new THREE.MeshStandardMaterial({map:textures.vergeTex,roughness:.98,metalness:0,envMapIntensity:.3});
+    const groundMesh = new THREE.Mesh(groundGeo,vergeMat);groundMesh.receiveShadow=true;group.add(groundMesh);
+    // Short stitched banks meet that grid without exposing a floating edge at road elevation changes.
+    addRibbon(-10.5,-7.8,(f,lat)=>terrain.sample(f.x+f.rx*lat,f.z+f.rz*lat),-.02,vergeMat,{uvU:.14,uvV:.14,receiveShadow:true});
+    addRibbon(7.8,10.5,-.02,(f,lat)=>terrain.sample(f.x+f.rx*lat,f.z+f.rz*lat),vergeMat,{uvU:.14,uvV:.14,receiveShadow:true});
 
     // 2. Darker runoff asphalt shoulders (-7.8..-5.85 and +5.85..+7.8)
     const runoffMat = new THREE.MeshStandardMaterial({
@@ -572,9 +592,12 @@
 
     // 4. Subtle rubbered-in racing groove (low-contrast shading with polygonOffset to avoid flicker)
     const grooveMat = new THREE.MeshStandardMaterial({
-      color: 0x262a31,
+      color: 0xffffff,
+      map: textures.grooveTex,
+      bumpMap: textures.asphaltBump,
+      bumpScale: 0.012,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.30,
       roughness: 0.72,
       metalness: 0.04,
       depthWrite: false,
@@ -582,7 +605,7 @@
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    addRibbon(-1.65, 1.65, 0.002, 0.002, grooveMat, { receiveShadow: true });
+    addRibbon(-2.5, 2.5, 0.002, 0.002, grooveMat, { uvU: .2, uvV: 1/32, uvOffsetU: .5, receiveShadow: true });
 
     // 5. Crisp painted white track-limit lines (-4.98..-4.80, +4.80..+4.98)
     const lineMat = new THREE.MeshStandardMaterial({
@@ -1248,8 +1271,9 @@
     const asphalt = buildAsphaltTextures(maxAniso);
     const kerbTex = buildKerbTexture(maxAniso);
     const vergeTex = buildVergeTexture(maxAniso);
+    const grooveTex = buildGrooveTexture(maxAniso);
     const contactTex = buildContactShadowTexture();
-    const sharedTextures = new Set([asphalt.colorTex, asphalt.bumpTex, kerbTex, vergeTex, contactTex, envRT.texture]);
+    const sharedTextures = new Set([asphalt.colorTex, asphalt.bumpTex, kerbTex, vergeTex, grooveTex, contactTex, envRT.texture]);
 
     let duelGroup = null;
     let carRef = null;
@@ -1264,6 +1288,7 @@
     let sharedMotion = null;
     let motionPath = null;
     let cameraRig = null;
+    let cameraProfile = "overview";
     let roadSurface = null;
     let refTrajectory = null;
     let otherTrajectory = null;
@@ -1318,6 +1343,13 @@
       cameraRig = null;
     }
 
+    function setCameraProfile(profile) {
+      const next=profile === "close" ? "close" : "overview";
+      if(next===cameraProfile)return;
+      cameraProfile=next;
+      if(motionPath)cameraRig=GridPulseMotion.createCameraRig(motionPath,cameraProfile);
+    }
+
     function setData(D, motion) {
       if (destroyed || !D) return;
       const sig = [D.motion_version, D.title, D.session, D.lap_m, D.ref.code, D.other.code, D.ref.duration, D.other.duration].join("|");
@@ -1330,7 +1362,7 @@
       clearDuelScene();
       sharedMotion = motion || GridPulseMotion.createDuelMotion(D);
       motionPath = sharedMotion.path;
-      cameraRig = GridPulseMotion.createCameraRig(motionPath);
+      cameraRig = GridPulseMotion.createCameraRig(motionPath, cameraProfile);
       refTrajectory = sharedMotion.trajectories[0];
       otherTrajectory = sharedMotion.trajectories[1];
       roadSurface = sharedMotion.road;
@@ -1342,6 +1374,7 @@
         asphaltBump: asphalt.bumpTex,
         kerbTex: kerbTex,
         vergeTex: vergeTex,
+        grooveTex: grooveTex,
       }, roadSurface);
       duelGroup.add(trackMesh);
 
@@ -1472,9 +1505,10 @@
       camera.updateMatrixWorld();
 
       skyDome.position.copy(camera.position);
-      const sx = Math.round(pRef.x * 4) * 0.25;
-      const sy = Math.round(pRef.y * 4) * 0.25;
-      const sz = Math.round(pRef.z * 4) * 0.25;
+      const texel=52/2048;
+      const sx = Math.round(pRef.x/texel)*texel;
+      const sy = Math.round(pRef.y/texel)*texel;
+      const sz = Math.round(pRef.z/texel)*texel;
       sun.target.position.set(sx, sy, sz);
       sun.target.updateMatrixWorld();
       sun.position.set(sx + 28, sy + 24, sz - 18);
@@ -1505,6 +1539,7 @@
       asphalt.bumpTex.dispose();
       kerbTex.dispose();
       vergeTex.dispose();
+      grooveTex.dispose();
       contactTex.dispose();
       if (renderer.shadowMap && sun.shadow && sun.shadow.map) {
         sun.shadow.map.dispose();
@@ -1523,6 +1558,7 @@
 
     return {
       setData: setData,
+      setCameraProfile: setCameraProfile,
       resize: resize,
       renderFrame: renderFrame,
       destroy: destroy,

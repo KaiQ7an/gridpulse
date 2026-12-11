@@ -120,7 +120,7 @@ def save_quali(q, kind: str, event_format: str = "") -> Path:
     q.laps.to_parquet(d / "laps.parquet", index=False)
     meta = {"format": FORMAT, "year": q.year, "round": q.round_number, "kind": kind, "event_format": event_format,
             "name": q.name, "event_name": q.event_name, "session_name": q.session_name, "location": q.location,
-            "date": _timestamp(q.date), "source": q.source, "team_colors": q.team_colors}
+            "date": _timestamp(q.date), "source": q.source, "team_colors": q.team_colors, "phase_windows": q.phase_windows}
     if q.source == "OpenF1":
         meta["lap_validity_version"] = 2
     (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False))
@@ -138,7 +138,7 @@ def load_quali(year: int, round_number: int, kind: str):
                      year=year, round_number=round_number, location=meta["location"],
                      date=pd.Timestamp(meta["date"]), source=meta["source"],
                      results=pd.read_parquet(d / "results.parquet"), laps=pd.read_parquet(d / "laps.parquet"),
-                     team_colors=meta["team_colors"])
+                     team_colors=meta["team_colors"], phase_windows=meta.get("phase_windows", []))
 
 
 # ---------------------------------------------------------------- index

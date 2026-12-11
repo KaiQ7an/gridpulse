@@ -437,22 +437,29 @@ def sector_gaps_chart(ideal: pd.DataFrame, order: list[str], dark: bool = True) 
         zmin=0, zmax=max(float(np.nanmax(gaps.to_numpy())) if gaps.size else 0.5, 0.3), showscale=False,
         hovertemplate="<b>%{y}</b> %{x}<br>%{text}<extra></extra>", xgap=3, ygap=3,
     ))
-    fig.update_layout(height=max(260, 32 * len(gaps) + 80), margin=dict(l=10, r=10, t=10, b=10))
+    fig.update_layout(height=max(260, 38 * len(gaps) + 80), margin=dict(l=10, r=10, t=10, b=10))
     plotstyle.apply(fig)
     fig.update_yaxes(autorange="reversed", showgrid=False)
     fig.update_xaxes(side="top", showgrid=False)
     return fig
 
 
-def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight: list[str], *, full_range: bool = False) -> go.Figure:
+def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight: list[str], *, full_range: bool = False, phase_windows: list[dict] | None = None) -> go.Figure:
     """Every valid push lap through the session; the highlighted drivers in team colours."""
     valid = laps[~laps["Deleted"]].dropna(subset=["LapTime", "Minute"])
     valid = valid[valid["LapTime"] < 1.07 * valid["LapTime"].min()] if not valid.empty else valid
+    valid = valid.copy()
+    def lap_hover(row):
+        part = row.get("Part")
+        number = row.get("LapNumber")
+        return (f"{row.Driver} · {part if pd.notna(part) else 'Stage unavailable'} · "
+                f"{f'L{int(number)}' if pd.notna(number) else 'Lap unavailable'} · {_minutes(row.LapTime)}")
+    valid["Hover"] = valid.apply(lap_hover, axis=1) if not valid.empty else pd.Series(dtype=str)
     fig = go.Figure()
     others = valid[~valid["Driver"].isin(highlight)]
     fig.add_trace(go.Scatter(x=others["Minute"], y=others["LapTime"], mode="markers", name="Others",
-                             marker=dict(size=6, color=CONTEXT_GREY), customdata=others[["Driver"]],
-                             hovertemplate="%{customdata[0]} %{y:.3f} s<extra></extra>"))
+                             marker=dict(size=6, color=CONTEXT_GREY), customdata=others[["Driver"]], text=others["Hover"],
+                             hovertemplate="<b>%{text}</b><extra></extra>"))
     seen = set()
     for driver in highlight:
         d = valid[valid["Driver"] == driver]
@@ -463,8 +470,18 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
         seen.add(color)
         fig.add_trace(go.Scatter(x=d["Minute"], y=d["LapTime"], mode="markers+lines", name=driver,
                                  line=dict(color=color, width=1, dash="dot"),
-                                 marker=dict(size=9, color=color, symbol=symbol),
-                                 hovertemplate=f"{driver} %{{y:.3f}} s<extra></extra>"))
+                                 marker=dict(size=9, color=color, symbol=symbol), text=d["Hover"],
+                                 hovertemplate="<b>%{text}</b><extra></extra>"))
+    seen_parts = set()
+    for window in phase_windows or []:
+        part = window["part"]
+        fig.add_vrect(x0=window["start"], x1=window["end"], line_width=0,
+                      fillcolor={"Q1": "rgba(59,130,246,0.07)", "Q2": "rgba(168,85,247,0.08)",
+                                 "Q3": "rgba(225,6,0,0.07)"}.get(part, "rgba(128,128,128,0.06)"), layer="below")
+        if part not in seen_parts:
+            fig.add_annotation(x=(window["start"]+window["end"])/2, y=1, yref="paper", text=part,
+                               showarrow=False, yanchor="top", font=dict(size=10, color="rgba(120,120,120,0.9)"))
+            seen_parts.add(part)
     fig.update_layout(height=380, margin=dict(l=10, r=10, t=75, b=45),
                       legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0, entrywidth=100))
     plotstyle.apply(fig)

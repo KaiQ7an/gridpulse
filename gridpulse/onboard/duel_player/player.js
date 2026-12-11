@@ -968,7 +968,7 @@
       tyreEl.style.borderColor = car.tyre_color;
       tyreEl.textContent = car.tyre;
       document.getElementById("gp_lbl" + i).textContent = car.label;
-      document.getElementById("gp_context" + i).textContent = "L" + car.lap_number + " · " + fmt(car.duration)
+      document.getElementById("gp_context" + i).textContent = (car.part ? car.part + " · " : "") + "L" + car.lap_number + " · " + fmt(car.duration)
         + (car.sectors ? " · " + car.sectors.map((v,j)=>"S"+(j+1)+" "+(v==null?"—":v.toFixed(3))).join(" / ") : "");
     });
 
@@ -1039,9 +1039,11 @@
   document.querySelectorAll(".cam").forEach(function (b) {
     b.onclick = function () {
       const nextV = b.dataset.v;
-      if (nextV === "3d" && !chase3d) return;
-      view = nextV;
-      stats.view = view;
+      if ((nextV === "3d" || nextV === "close") && !chase3d) return;
+      view = nextV === "close" ? "3d" : nextV;
+      if(chase3d && view === "3d")chase3d.setCameraProfile(nextV === "close" ? "close" : "overview");
+      rootEl.dataset.cameraProfile=nextV === "close" ? "close" : "overview";
+      stats.view = nextV === "close" ? "3d-close" : view;
       document.querySelectorAll(".cam").forEach(function (x) {
         x.classList.toggle("active", x === b);
       });
@@ -1058,7 +1060,7 @@
 
   if (!chase3d) {
     document.querySelectorAll(".cam").forEach(function (b) {
-      if (b.dataset.v === "3d") b.disabled = true;
+      if (b.dataset.v === "3d" || b.dataset.v === "close") b.disabled = true;
       b.classList.toggle("active", b.dataset.v === view);
     });
   }

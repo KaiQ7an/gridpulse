@@ -377,7 +377,10 @@
     return [target + (delta + c * dt) * decay, (velocity - frequency * c * dt) * decay];
   }
 
-  function createCameraRig(path) {
+  function createCameraRig(path, profile) {
+    const close = profile === "close";
+    const backOffset = close ? 16 : 18, sideOffset = close ? 5 : 10;
+    const height = close ? 8.5 : 20.5, lookOffset = close ? 0 : -1, lookHeight = 0.65;
     const position = [0, 0, 0], velocity = [0, 0, 0];
     let heading = 0, yawVelocity = 0, framing = 1, framingVelocity = 0, initialized = false;
     return {
@@ -388,9 +391,10 @@
         const halfFov = (subjects && subjects.fov || 42) * Math.PI / 360;
         const aspect = subjects && subjects.aspect || 16 / 9;
         const halfAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect));
-        const distance = Math.hypot(17, 10, 19.85);
-        const fit = radius => Math.max(1, radius / (distance * Math.sin(halfAngle)));
-        const targetFraming = subjects ? fit(subjects.span / 2 + 12) : 1;
+        const distance = Math.hypot(backOffset + lookOffset, sideOffset, height - lookHeight);
+        const coneRadius = distance * Math.sin(halfAngle) - (close ? Math.hypot(lookOffset,lookHeight) : 0);
+        const fit = radius => Math.max(1, radius / Math.max(.1,coneRadius));
+        const targetFraming = subjects ? fit(subjects.span / 2 + (close ? 6 : 12)) : 1;
         if (!initialized || snap) {
           for (let i = 0; i < 3; i++) { position[i] = target[i]; velocity[i] = 0; }
           heading = targetHeading; yawVelocity = 0;
@@ -409,16 +413,56 @@
         }
         if (subjects) {
           const lag = Math.hypot(...position.map((v, i) => v - target[i]));
-          framing = Math.max(framing, fit(subjects.span / 2 + 5 + lag));
+          framing = Math.max(framing, fit(subjects.span / 2 + (close ? 4 : 5) + lag));
         }
         const fx = Math.cos(heading), fz = Math.sin(heading), rx = -fz, rz = fx;
         // Elevated rear-quarter view. Shared anchor + fixed offsets keep pitch and roll steady.
-        return { eye: [position[0] + (-fx * 18 + rx * 10) * framing, position[1] + 20.5 * framing,
-                      position[2] + (-fz * 18 + rz * 10) * framing],
-          look: [position[0] - fx * framing, position[1] + 0.65 * framing, position[2] - fz * framing],
+        return { eye: [position[0] + (-fx * backOffset + rx * sideOffset) * framing, position[1] + height * framing,
+                      position[2] + (-fz * backOffset + rz * sideOffset) * framing],
+          look: [position[0] + fx * lookOffset * framing, position[1] + lookHeight * framing, position[2] + fz * lookOffset * framing],
           heading: heading };
       }
     };
+  }
+
+  function createTerrainGrid(frames, spacing) {
+    const step = spacing || 8, padding = 120, coarse = frames.filter((_,i)=>i%32===0);
+    const x0 = Math.floor((Math.min(...frames.map(f=>f.x))-padding)/step)*step;
+    const z0 = Math.floor((Math.min(...frames.map(f=>f.z))-padding)/step)*step;
+    const nx = Math.ceil((Math.max(...frames.map(f=>f.x))+padding-x0)/step)+1;
+    const nz = Math.ceil((Math.max(...frames.map(f=>f.z))+padding-z0)/step)+1;
+    const positions = new Float32Array(nx*nz*3), indices = new Uint32Array((nx-1)*(nz-1)*6);
+    for (let iz=0;iz<nz;iz++) for(let ix=0;ix<nx;ix++) {
+      const x=x0+ix*step,z=z0+iz*step,i=(iz*nx+ix)*3;
+      let distance=Infinity, height=0;
+      for(const f of coarse) { const d=(x-f.x)**2+(z-f.z)**2;
+        if(d<distance){distance=d;height=f.y-.35;}
+      }
+      positions[i]=x;positions[i+1]=height;positions[i+2]=z;
+    }
+    function cell(x,z) {
+      const qx=Math.max(0,Math.min(nx-1.000001,(x-x0)/step));
+      const qz=Math.max(0,Math.min(nz-1.000001,(z-z0)/step));
+      return {x:Math.floor(qx),z:Math.floor(qz),u:qx-Math.floor(qx),v:qz-Math.floor(qz)};
+    }
+    // Lower the shared vertices under the entire paved corridor. Adjacent cells share indices,
+    // so there are no overlapping lateral ribbons or disconnected triangular grass wedges.
+    for(const f of frames) for(const lat of [-f.left-6,-f.left,-f.left/2,0,f.right/2,f.right,f.right+6]) {
+      const q=cell(f.x+f.rx*lat,f.z+f.rz*lat),a=q.z*nx+q.x;
+      for(const j of [a,a+1,a+nx,a+nx+1]) positions[j*3+1]=Math.min(positions[j*3+1],f.y-.16);
+    }
+    let k=0;
+    for(let iz=0;iz<nz-1;iz++)for(let ix=0;ix<nx-1;ix++){
+      const a=iz*nx+ix,b=a+1,c=a+nx,d=c+1;
+      for(const j of [a,c,b,b,c,d])indices[k++]=j;
+    }
+    function sample(x,z) {
+      const q=cell(x,z),a=q.z*nx+q.x;
+      const h=j=>positions[j*3+1];
+      return q.u+q.v<=1 ? (1-q.u-q.v)*h(a)+q.u*h(a+1)+q.v*h(a+nx)
+        : (1-q.v)*h(a+1)+(1-q.u)*h(a+nx)+(q.u+q.v-1)*h(a+nx+1);
+    }
+    return {positions:positions,indices:indices,nx:nx,nz:nz,sample:sample};
   }
 
   function signedDelta(referenceAdvantage, isReference, digits) {
@@ -428,5 +472,5 @@
 
   global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta,
     createTrajectory: createTrajectory, createCameraRig: createCameraRig,
-    createRoadSurface: createRoadSurface, placeOnRoad: placeOnRoad, createDuelMotion: createDuelMotion };
+    createRoadSurface: createRoadSurface, placeOnRoad: placeOnRoad, createDuelMotion: createDuelMotion, createTerrainGrid: createTerrainGrid };
 })(window);

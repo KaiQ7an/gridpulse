@@ -250,3 +250,45 @@ test('one replay engine keeps timing independent of lateral racing-line separati
   close(slower.gap(12.2),.2);
   assert.ok(Math.abs(slower.gap(6)-.1)<.001);
 });
+
+test('optional close chase stays lower and keeps stable attitude through corners', () => {
+  const path=curvedPath(), low=motion.createCameraRig(path,'close'), high=motion.createCameraRig(path);
+  const a=low.update(100,0,true),b=high.update(100,0,true);
+  assert.ok(a.eye[1]-a.look[1] < (b.eye[1]-b.look[1])*.5);
+  let previous=low.update(0,0,true);
+  for(let s=.1;s<400;s+=.1){const p=low.update(s,1/120,false);
+    close(p.eye[1]-p.look[1],7.85);
+    close(Math.hypot(p.eye[0]-p.look[0],p.eye[2]-p.look[2]),Math.hypot(16,5));
+    assert.ok(Math.abs(p.heading-previous.heading)<.005);previous=p;
+  }
+});
+
+test('terrain uses shared regular-grid vertices and remains below the entire paved corridor', () => {
+  const path=curvedPath(), dense=path.subdivide(.25),road=motion.createRoadSurface(path,dense,[dense.track]);
+  const ground=motion.createTerrainGrid(road.frames,8),p=ground.positions;
+  assert.equal(p.length,ground.nx*ground.nz*3);
+  assert.equal(ground.indices.length,(ground.nx-1)*(ground.nz-1)*6);
+  for(let i=0;i<ground.indices.length;i+=3){
+    const a=ground.indices[i]*3,b=ground.indices[i+1]*3,c=ground.indices[i+2]*3;
+    const up=(p[b+2]-p[a+2])*(p[c]-p[a])-(p[b]-p[a])*(p[c+2]-p[a+2]);
+    assert.ok(up>0,'terrain must never fold over itself in XZ');
+  }
+  for(const f of road.frames)for(const lat of [-f.left,0,f.right]) {
+    assert.ok(ground.sample(f.x+f.rx*lat,f.z+f.rz*lat)<f.y-.14,'terrain cannot cover the asphalt');
+  }
+});
+
+test('close chase frames both cars across long gaps and narrow viewports', () => {
+  const dot=(a,b)=>a.reduce((v,x,i)=>v+x*b[i],0),sub=(a,b)=>a.map((x,i)=>x-b[i]);
+  const norm=a=>a.map(x=>x/Math.hypot(...a));
+  for(const aspect of [.7,3])for(const span of [1,40,200])for(const angle of [0,1,2]){
+    const anchor=[20,3,40],p=motion.createCameraRig(curvedPath(),'close').update(100,0,true,{anchor,span,aspect,fov:42});
+    const f=norm(sub(p.look,p.eye)),r=norm([-f[2],0,f[0]]);
+    const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
+    for(const sign of [-1,1]){
+      const car=[anchor[0]+sign*span/2*Math.cos(angle),anchor[1],anchor[2]+sign*span/2*Math.sin(angle)];
+      const v=sub(car,p.eye),half=dot(v,f)*Math.tan(21*Math.PI/180);
+      assert.ok(Math.abs(dot(v,r))<half*aspect*.95);assert.ok(Math.abs(dot(v,u))<half*.95);
+    }
+  }
+});

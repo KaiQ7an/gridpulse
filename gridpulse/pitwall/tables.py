@@ -107,7 +107,7 @@ def pit_table(stops, colors: dict[str, str], lap: int) -> None:
     st.html(f'<div class="pl-pits-wrap">{head}<div class="pl-pits">{"".join(rows)}</div></div>')
 
 
-def quali_table(results, ideal, colors: dict[str, str], names=None) -> None:
+def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_urls=None, selected=()) -> None:
     """Qualifying classification: Q1/Q2/Q3 times (fastest of each part in purple), gap to pole, and the
     ideal lap from each driver's best sectors with what was left on the table; dashed lines mark the
     knockouts."""
@@ -142,12 +142,17 @@ def quali_table(results, ideal, colors: dict[str, str], names=None) -> None:
             left = f'<span class="left">−{lap["LeftOnTable"]:.3f}</span>' if lap["LeftOnTable"] > 0.0005 else ""
             ideal_html = f"{lap_time(lap['Ideal'])}{left}"
         pos = "" if pd.isna(r.Position) else int(r.Position)
+        href = (compare_urls or {}).get(r.Driver)
+        tag = "a" if href else "div"
+        attrs = (f' href="{html.escape(href, quote=True)}" target="_self"'
+                 f' aria-label="Compare {html.escape(names.get(r.Driver, str(r.Driver)), quote=True)}"') if href else ""
+        chosen = " selected" if r.Driver in selected else ""
         rows.append(
-            f'<div class="pl-q{" out" if r.Out else ""}"><span class="pos">{pos}</span>'
+            f'<{tag}{attrs} class="pl-q{chosen}{" out" if r.Out else ""}"><span class="pos">{pos}</span>'
             f'<span title="{html.escape(names.get(r.Driver, str(r.Driver)), quote=True)}">{driver_dot(colors.get(r.Driver, "#999"))}'
             f'<b class="name-full">{html.escape(names.get(r.Driver, str(r.Driver)))}</b>'
             f'<b class="name-code">{html.escape(str(r.Driver))}</b></span>'
-            + "".join(cells) + f'<span class="num">{gap}</span><span class="num ideal">{ideal_html}</span></div>'
+            + "".join(cells) + f'<span class="num">{gap}</span><span class="num ideal">{ideal_html}</span></{tag}>'
         )
     st.html(f'<div class="pl-qwrap"><div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>')
 

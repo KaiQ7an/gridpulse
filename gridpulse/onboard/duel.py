@@ -630,7 +630,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     names = display_names or data.labels
     return {
         "title": data.name,
-        "motion_version": 8,
+        "motion_version": 9,
         "session": data.session_name,
         "lap_m": round(lap_m, 2),
         "times": np.round(times, 3).tolist(),
@@ -657,7 +657,7 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
                                 f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
                                 f'<script>\n{read_asset("three.min.js")}\n</script>')
     for name in ("motion.js", "chase3d.js", "player.js"):
-        html_src = html_src.replace(f'<script src="./{name}?v=motion8"></script>',
+        html_src = html_src.replace(f'<script src="./{name}?v=motion9"></script>',
                                     f'<script>\n{read_asset(name)}\n</script>')
     return html_src
 

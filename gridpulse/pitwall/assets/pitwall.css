@@ -4,7 +4,7 @@
 
 /* Navigation lives in the sidebar; leave only the Streamlit header clearance. */
 [data-testid="stMainBlockContainer"] { padding-top: 3.5rem; padding-bottom: 4rem; padding-left: 3rem; padding-right: 3rem;
-  max-width: 1760px; container-type: inline-size; container-name: gp-main; }
+  max-width: 1760px; width: 100%; min-width: 0; container-type: inline-size; container-name: gp-main; }
 [data-testid="stSidebarUserContent"] { padding-top: 1.2rem; }
 h1, h2, h3 { letter-spacing: -0.01em; }
 
@@ -445,3 +445,12 @@ a:focus-visible,summary:focus-visible{outline:2px solid light-dark(#1468b8,#7abf
     precedes the tall timing tower. Scope this framework layout hook to our workspace. */
  .st-key-replay-workspace [data-testid="stColumn"]:has(.st-key-card-views){order:-1}
 }
+
+/* Explicit flex sizing prevents intrinsic chart/table widths from shrinking the workspace. */
+.st-key-card-quali, .st-key-card-sectors, .st-key-card-evolution, .st-key-card-progression, .st-key-card-quali-duel {
+  width: 100%; min-width: 0;
+}
+a.pl-q { color: inherit; text-decoration: none; cursor: pointer; }
+a.pl-q:hover { background: rgba(128,128,128,0.09); }
+a.pl-q:focus-visible { outline: 2px solid var(--gp-accent); outline-offset: -2px; }
+a.pl-q.selected { box-shadow: inset 3px 0 var(--gp-accent); background: rgba(225,6,0,0.035); }

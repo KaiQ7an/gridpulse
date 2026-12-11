@@ -2,10 +2,11 @@
 
 import streamlit as st
 
+from gridpulse.onboard.charts import raw_telemetry_figure
 from gridpulse.onboard.data import OnboardData
 from gridpulse.onboard.duel import build_track_duel, render_duel_gif
 from gridpulse.onboard.duel_player import render_component
-from gridpulse.pitwall import ui
+from gridpulse.pitwall import charts, ui
 
 
 @st.cache_data(show_spinner=False, max_entries=6)
@@ -13,12 +14,20 @@ def _cached_gif(cache_id: tuple, payload: dict) -> bytes:
     return render_duel_gif(payload)
 
 
-def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "duel") -> None:
+def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "duel", parts: tuple = (None, None)) -> None:
     """Render the interactive 60fps track duel player and an on-demand GIF video download."""
     duel = build_track_duel(data, display_names=labels)
     if duel is None:
-        st.info("Track duel animation requires continuous GPS coordinates for both laps.")
+        st.info("Synchronized GPS is unavailable. Showing timing and controls by elapsed lap time; "
+                "these traces do not imply track position or a spatial gap.")
+        for lap, label, part in zip((data.ref, data.other), labels, parts):
+            duration = lap.lap_time.total_seconds()
+            st.caption(f"{label} · {part or 'Stage unavailable'} · L{lap.lap_number} · {ui.lap_time(duration)}")
+        st.plotly_chart(charts.readable(raw_telemetry_figure(data), dict(zip(data.labels, labels))),
+                        width="stretch", key=f"{key_prefix}_controls_fallback", config={"displayModeBar": False})
         return
+    for car, part in zip((duel["ref"], duel["other"]), parts):
+        car["part"] = part
 
     dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
     render_component(duel, dark=dark, key=f"{key_prefix}_player")

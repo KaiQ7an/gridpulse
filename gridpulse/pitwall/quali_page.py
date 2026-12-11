@@ -8,8 +8,8 @@ from gridpulse.drivers.profiles import profile as driver_profile
 from gridpulse.onboard.data import load_weekend
 from gridpulse.pitwall import charts, duel_view, event_names, tables, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import select_season, url
-from gridpulse.quali.data import SESSIONS, QualiData, ideal_laps, load_quali
+from gridpulse.pitwall.navigation import driver_codes, integer, select_season, url
+from gridpulse.quali.data import SESSIONS, QualiData, ideal_laps, lap_part, load_quali
 from gridpulse.session import TimingUnavailable
 
 
@@ -37,19 +37,53 @@ def _cached_duel_compare(_weekend, key: tuple, ref: str, other: str):
     return _weekend.compare(ref, other)
 
 
+def duel_selection(order: list[str], scope: tuple, state, requested: list[str]) -> tuple[str, str]:
+    """Apply a row link once, then preserve direct widget changes across reruns."""
+    if state.get("q_duel_scope") != scope:
+        state["q_duel_scope"] = scope
+        state["q_duel_a"], state["q_duel_b"] = order[:2]
+    token = (scope, tuple(requested))
+    if state.get("q_duel_request") != token:
+        if len(requested) == 2 and requested[0] != requested[1] and all(d in order for d in requested):
+            state["q_duel_a"], state["q_duel_b"] = requested
+        state["q_duel_request"] = token
+    if state.get("q_duel_a") not in order:
+        state["q_duel_a"] = order[0]
+    choices = [d for d in order if d != state["q_duel_a"]]
+    if state.get("q_duel_b") not in choices:
+        state["q_duel_b"] = choices[0]
+    return state["q_duel_a"], state["q_duel_b"]
+
+
 def render() -> None:
     ui.sidebar_brand("Qualifying, part by part")
     this_year = pd.Timestamp.now().year
-    year = select_season(range(this_year, FIRST_SEASON - 1, -1), key="q_year")
+    years = list(range(this_year, FIRST_SEASON - 1, -1))
+    requested_year = integer(st.query_params.get("year"))
+    requested_round = integer(st.query_params.get("round"))
+    location = (requested_year, requested_round, st.query_params.get("session"))
+    new_location = st.session_state.get("q_location_request") != location
+    if new_location and requested_year in years:
+        st.session_state.q_year = requested_year
+    year = select_season(years, key="q_year")
     races = cached_races(year)
     if races.empty:
         st.info(f"No {year} races have finished yet. Pick an earlier season.")
         st.stop()
     labels = [f"R{r.RoundNumber} · {event_names.title(year, r.EventName, getattr(r, 'Location', ''))}" for r in races.itertuples()]
+    if new_location and requested_round is not None and (requested_year is None or requested_year == year):
+        matches = races.index[races.RoundNumber == requested_round].tolist()
+        if matches:
+            st.session_state.q_event = int(matches[0])
+    if st.session_state.get("q_event") not in range(len(races)):
+        st.session_state.q_event = len(races) - 1
+    st.session_state.q_location_request = location
     i = st.sidebar.selectbox("Grand Prix", range(len(races)), index=len(races) - 1, format_func=lambda i: labels[i],
                              key="q_event")
     kind = "Q"
     if "sprint" in str(races.loc[i, "EventFormat"]):
+        if new_location and st.query_params.get("session") in ("Q", "SQ"):
+            st.session_state.q_session = "Sprint Qualifying" if st.query_params["session"] == "SQ" else "Qualifying"
         choice = st.sidebar.segmented_control("Session", ["Qualifying", "Sprint Qualifying"], key="q_session",
                                               default="Qualifying", required=True)
         kind = "SQ" if choice == "Sprint Qualifying" else "Q"
@@ -72,14 +106,20 @@ def render() -> None:
     strip(q, ideal)
     names = {d: driver_profile('f1', d).get('name') or d for d in results.Driver.dropna()}
 
+    order = results["Driver"].dropna().tolist()
+    current_a, current_b = (duel_selection(order, (q.year, q.round_number, kind), st.session_state,
+                                          driver_codes(st.query_params.get("drivers", "")))
+                            if len(order) >= 2 else (None, None))
+    compare_urls = {d: url("qualifying", year=q.year, round=q.round_number, session=kind,
+                           drivers=f"{current_b if d == current_a else current_a},{d}") + "#quali-duel"
+                    for d in order} if current_a else {}
     left, right = st.columns([7, 6], gap="large")
     with left, st.container(border=True, key="card-quali"):
         ui.label("Classification")
         ui.note("Fastest time of each part in purple. The ideal lap adds up each driver's best three sectors; "
-                "the small figure is the time they left on the table.")
-        tables.quali_table(results, ideal, q.team_colors, names=names)
+                "the small figure is the time they left on the table. Click a driver to compare against the current reference.")
+        tables.quali_table(results, ideal, q.team_colors, names=names, compare_urls=compare_urls, selected=(current_a, current_b))
 
-    order = results["Driver"].dropna().tolist()
     with right, st.container(border=True, key="card-sectors"):
         with st.container(horizontal=True, vertical_alignment="center"):
             ui.label("Where the time went")
@@ -95,8 +135,10 @@ def render() -> None:
         with st.container(horizontal=True, vertical_alignment="center"):
             ui.label("Through the session")
             full_range = st.toggle("Full range", value=False, key="q_evolution_full")
-        ui.note("Valid push laps, with the top three highlighted. Focus shows the fastest 90% of laps; Full range includes slower push laps.")
-        st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3], full_range=full_range), names),
+        ui.note("Valid push laps; the fastest 90% are in focus. Full range includes slower laps. "
+                + ("Shading follows session status; red-flag pauses are unshaded." if q.phase_windows
+                   else "Stage timing is unavailable for this archive."))
+        st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3], full_range=full_range, phase_windows=q.phase_windows), names),
                         width="stretch", key="chart_evolution", config={"displayModeBar": False})
     with prog_col, st.container(border=True, key="card-progression"):
         ui.label("Q1 → Q2 → Q3 progression")
@@ -105,22 +147,12 @@ def render() -> None:
                         width="stretch", key="chart_progression", config={"displayModeBar": False})
 
     with st.container(border=True, key="card-quali-duel"):
+        st.html('<div id="quali-duel" style="scroll-margin-top:64px"></div>')
         ui.label("Virtual track duel · Ghost-car replay")
         if len(order) < 2:
             st.info("Fewer than two classified drivers in this session.")
         else:
             ss = st.session_state
-            duel_scope = (q.year, q.round_number, kind)
-            if ss.get("q_duel_scope") != duel_scope:
-                ss.q_duel_scope = duel_scope
-                ss.q_duel_a = order[0]
-                ss.q_duel_b = order[1]
-            if ss.get("q_duel_a") not in order:
-                ss.q_duel_a = order[0]
-            choices_b = [d for d in order if d != ss.q_duel_a]
-            if ss.get("q_duel_b") not in choices_b:
-                ss.q_duel_b = choices_b[0]
-
             c1, c2, c3 = st.columns([3, 3, 2], vertical_alignment="bottom")
             with c1:
                 a = st.selectbox("Driver 1", order, key="q_duel_a", format_func=names.get)
@@ -141,7 +173,9 @@ def render() -> None:
                     try:
                         weekend = _cached_duel_weekend(q.year, q.round_number, kind)
                         duel_data = _cached_duel_compare(weekend, (q.year, q.round_number, kind), a, b)
-                        duel_view.render(duel_data, (names.get(a, a), names.get(b, b)), key_prefix="q_duel")
+                        duel_view.render(duel_data, (names.get(a, a), names.get(b, b)), key_prefix="q_duel",
+                                         parts=(lap_part(q, a, duel_data.ref.lap_number, duel_data.ref.lap_time.total_seconds()),
+                                                lap_part(q, b, duel_data.other.lap_number, duel_data.other.lap_time.total_seconds())))
                     except (TimingUnavailable, ValueError, Exception) as exc:
                         st.info(f"Track duel telemetry unavailable for {names.get(a, a)} vs {names.get(b, b)}: {exc}")
 
