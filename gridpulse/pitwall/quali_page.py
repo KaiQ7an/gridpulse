@@ -83,7 +83,7 @@ def render() -> None:
     with right, st.container(border=True, key="card-sectors"):
         with st.container(horizontal=True, vertical_alignment="center"):
             ui.label("Where the time went")
-            everyone = st.toggle("All drivers", value=False, key="q_all")
+            everyone = st.toggle("All drivers", value=True, key="q_all")
         ui.note("Each driver's best sector against the fastest of the session.")
         shown = order if everyone else order[:10]
         dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
@@ -92,17 +92,17 @@ def render() -> None:
 
     evo_col, prog_col = st.columns(2, gap="large")
     with evo_col, st.container(border=True, key="card-evolution"):
-        ui.label("Through the session")
-        ui.note("Every valid push lap by when it was set: the track gets quicker as it rubbers in, and the "
-                "fastest laps come at the end of each part. The top three in team colours; deleted laps "
-                "are left out.")
-        st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3]), names), width="stretch",
-                        key="chart_evolution")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            ui.label("Through the session")
+            full_range = st.toggle("Full range", value=False, key="q_evolution_full")
+        ui.note("Valid push laps, with the top three highlighted. Focus shows the fastest 90% of laps; Full range includes slower push laps.")
+        st.plotly_chart(charts.readable(charts.quali_evolution_chart(q.laps, q.team_colors, order[:3], full_range=full_range), names),
+                        width="stretch", key="chart_evolution", config={"displayModeBar": False})
     with prog_col, st.container(border=True, key="card-progression"):
         ui.label("Q1 → Q2 → Q3 progression")
         ui.note("How drivers improved across parts against the Q1 and Q2 knockout cuts. Top five highlighted.")
         st.plotly_chart(charts.readable(charts.quali_progression_chart(results, q.team_colors, order[:5]), names),
-                        width="stretch", key="chart_progression")
+                        width="stretch", key="chart_progression", config={"displayModeBar": False})
 
     with st.container(border=True, key="card-quali-duel"):
         ui.label("Virtual track duel · Ghost-car replay")

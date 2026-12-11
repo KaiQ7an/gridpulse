@@ -16,6 +16,7 @@
     hasWebGL: false,
     drawCalls: 0,
     triangles: 0,
+    surfaceCorrections: 0,
     renderer: "",
     ua: navigator.userAgent || "",
   });
@@ -31,6 +32,7 @@
     rootEl.dataset.webgl = String(stats.hasWebGL);
     rootEl.dataset.drawCalls = String(stats.drawCalls);
     rootEl.dataset.triangles = String(stats.triangles);
+    rootEl.dataset.surfaceCorrections = String(stats.surfaceCorrections);
     rootEl.dataset.renderer = stats.renderer;
     rootEl.dataset.ua = stats.ua;
   }
@@ -74,6 +76,7 @@
   const tarmacPat = ctx.createPattern(tarmac, "repeat");
 
   let D = null;
+  let duelMotion = null;
   let dataKey = "";
   let curT = 0;
   let playing = true;
@@ -153,21 +156,6 @@
     return arr[idx[0]] + idx[2] * (arr[idx[1]] - arr[idx[0]]);
   }
 
-  function splineAt(arr, t) {
-    if (!D || !D.times.length) return 0;
-    const idx = indexAt(D.times, t);
-    const lo = idx[0];
-    const hi = idx[1];
-    const f = idx[2];
-    const p0 = arr[Math.max(0, lo - 1)];
-    const p1 = arr[lo];
-    const p2 = arr[hi];
-    const p3 = arr[Math.min(arr.length - 1, hi + 1)];
-    const f2 = f * f;
-    const f3 = f2 * f;
-    return 0.5 * (2 * p1 + (-p0 + p2) * f + (2 * p0 - 5 * p1 + 4 * p2 - p3) * f2 + (-p0 + 3 * p1 - 3 * p2 + p3) * f3);
-  }
-
   function stepAt(arr, t) {
     if (!D || !D.times.length) return 0;
     return arr[indexAt(D.times, t)[0]];
@@ -205,10 +193,12 @@
 
   function snapCamera(t) {
     if (!D) return;
-    camX = splineAt(D.ref.mx, t);
-    camY = splineAt(D.ref.my, t);
-    camAng = sampleAt(D.ref.heading, t);
-    camSpan = Math.max(25, Math.min(42, 26 + sampleAt(D.ref.speed, t) * 0.03));
+    const p = duelMotion.pose(true, t);
+    const other = duelMotion.pose(false, t);
+    camX = (p.x + other.x) / 2;
+    camY = (p.z + other.z) / 2;
+    camAng = p.ang;
+    camSpan = Math.max(35, Math.hypot(p.x-other.x,p.z-other.z)*1.5+24);
   }
 
   function resizeCanvases() {
@@ -270,7 +260,8 @@
     }
 
     [D.other, D.ref].forEach(function (c) {
-      const pt = toMini(splineAt(c.mx, curT), splineAt(c.my, curT));
+      const p = duelMotion.pose(c === D.ref, curT);
+      const pt = toMini(p.x, p.z);
       ctx.beginPath();
       ctx.arc(pt[0], pt[1], 3.8 * s, 0, Math.PI * 2);
       ctx.fillStyle = c.color;
@@ -280,7 +271,7 @@
       ctx.stroke();
     });
 
-    const rsNow = sampleAt(D.ref.s, curT);
+    const rsNow = duelMotion.pose(true, curT).fraction * D.lap_m;
     const activeZ = (D.zones || []).find(function (z) {
       return rsNow >= z.s0 && rsNow <= z.s1;
     });
@@ -412,27 +403,21 @@
   }
 
   function drawChase2D(W, H, dt) {
-    const wt = D.world_track || [];
     const maxT = D.times[D.times.length - 1] || 1;
-    const rmx = splineAt(D.ref.mx, curT);
-    const rmy = splineAt(D.ref.my, curT);
-    const rang = splineAt(D.ref.heading, curT);
-    const omx = splineAt(D.other.mx, curT);
-    const omy = splineAt(D.other.my, curT);
-    const oang = splineAt(D.other.heading, curT);
+    const ref = duelMotion.pose(true, curT), other = duelMotion.pose(false, curT);
+    const rmx = ref.x, rmy = ref.z, rang = ref.ang;
+    const omx = other.x, omy = other.z, oang = other.ang;
     const rSpd = sampleAt(D.ref.speed, curT);
-    const dxO = Math.max(-10, Math.min(10, (omx - rmx) * 0.4));
-    const dyO = Math.max(-10, Math.min(10, (omy - rmy) * 0.4));
     const lead = 2.5 + Math.min(4.5, rSpd / 90);
-    const tgtX = rmx + dxO + Math.cos(rang) * lead;
-    const tgtY = rmy + dyO + Math.sin(rang) * lead;
-    const tgtSpan = Math.max(25, Math.min(42, 26 + rSpd * 0.032));
+    const tgtX = (rmx + omx) / 2 + Math.cos(rang) * lead;
+    const tgtY = (rmy + omy) / 2 + Math.sin(rang) * lead;
+    const tgtSpan = Math.max(35, Math.hypot(omx-rmx, omy-rmy) * 1.5 + 24);
     const kPos = 1 - Math.exp(-16.0 * dt);
     const kAng = 1 - Math.exp(-16.0 * dt);
     const kZoom = 1 - Math.exp(-6.0 * dt);
     camX += (tgtX - camX) * kPos;
     camY += (tgtY - camY) * kPos;
-    camAng += (rang - camAng) * kAng;
+    camAng += Math.atan2(Math.sin(rang-camAng), Math.cos(rang-camAng)) * kAng;
     camSpan += (tgtSpan - camSpan) * kZoom;
     const pxPerM = Math.min(W, H) / camSpan;
 
@@ -443,39 +428,32 @@
     ctx.rotate(-camAng);
     ctx.scale(pxPerM, pxPerM);
     ctx.translate(-camX, -camY);
-    if (wt.length > 1) {
+    const frames = duelMotion.road.frames.filter((_, i) => i % 8 === 0);
+    frames.push(duelMotion.road.frames[duelMotion.road.frames.length - 1]);
+    function ribbon(outside, fill) {
       ctx.beginPath();
-      wt.forEach(function (p, i) {
-        if (i) ctx.lineTo(p[0], p[1]);
-        else ctx.moveTo(p[0], p[1]);
+      frames.forEach((f,i) => {
+        const x=f.x-f.rx*(f.left+outside), z=f.z-f.rz*(f.left+outside);
+        if(i)ctx.lineTo(x,z);else ctx.moveTo(x,z);
       });
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "#31353c";
-      ctx.lineWidth = 15.6;
-      ctx.stroke();
-      ctx.strokeStyle = "#d7dbe0";
-      ctx.lineWidth = 11.8;
-      ctx.stroke();
-      ctx.setLineDash([3.2, 3.2]);
-      ctx.strokeStyle = "#b4322b";
-      ctx.lineWidth = 11.8;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.strokeStyle = "#dce1e7";
-      ctx.lineWidth = 10.2;
-      ctx.stroke();
-      ctx.strokeStyle = tarmacPat || "#3a3f47";
-      ctx.lineWidth = 9.6;
-      ctx.stroke();
-      ctx.strokeStyle = "rgba(32,36,42,0.28)";
-      ctx.lineWidth = 3.4;
-      ctx.stroke();
+      for(let i=frames.length-1;i>=0;i--) {
+        const f=frames[i];ctx.lineTo(f.x+f.rx*(f.right+outside),f.z+f.rz*(f.right+outside));
+      }
+      ctx.closePath();ctx.fillStyle=fill;ctx.fill();
+    }
+    ribbon(2.8,"#31353c");ribbon(.9,"#d7dbe0");ribbon(0,tarmacPat||"#3a3f47");
+    for(const side of [-1,1]) {
+      ctx.beginPath();
+      frames.forEach((f,i)=>{const width=side<0?-f.left:f.right;
+        const x=f.x+f.rx*(width+side*.45),z=f.z+f.rz*(width+side*.45);
+        if(i)ctx.lineTo(x,z);else ctx.moveTo(x,z);
+      });
+      ctx.setLineDash([3.8,3.8]);ctx.strokeStyle="#b4322b";ctx.lineWidth=.85;ctx.stroke();ctx.setLineDash([]);
     }
     const rBrk = sampleAt(D.ref.brake, curT) >= 50;
     const oBrk = sampleAt(D.other.brake, curT) >= 50;
-    const rSteer = Math.max(-0.34, Math.min(0.34, (splineAt(D.ref.heading, Math.min(maxT, curT + 0.25)) - rang) * 1.35));
-    const oSteer = Math.max(-0.34, Math.min(0.34, (splineAt(D.other.heading, Math.min(maxT, curT + 0.25)) - oang) * 1.35));
+    const rSteer = Math.max(-0.34, Math.min(0.34, (duelMotion.pose(true, Math.min(maxT, curT + 0.25)).ang - rang) * 1.35));
+    const oSteer = Math.max(-0.34, Math.min(0.34, (duelMotion.pose(false, Math.min(maxT, curT + 0.25)).ang - oang) * 1.35));
     const overlap = Math.hypot(rmx - omx, rmy - omy) < 3.8;
     [
       { car: D.other, mx: omx, my: omy, ang: oang, steer: oSteer, brk: oBrk, isRef: false, alpha: overlap ? 0.65 : 1 },
@@ -485,7 +463,8 @@
         const tail = [];
         for (let k = 14; k >= 0; k--) {
           const kt = Math.max(0, curT - k * 0.12);
-          tail.push([splineAt(item.car.mx, kt), splineAt(item.car.my, kt)]);
+          const p = duelMotion.pose(item.isRef, kt);
+          tail.push([p.x, p.z]);
         }
         for (let i = 1; i < tail.length; i++) {
           const frac = i / tail.length;
@@ -504,6 +483,11 @@
       ctx.globalAlpha = 1;
     });
     ctx.restore();
+    const project2D = (x,z) => {
+      const dx=x-camX, dz=z-camY, c=Math.cos(camAng), s=Math.sin(camAng);
+      return [(W*.5+(dx*c+dz*s)*pxPerM)/cvDpr,(H*.56+(-dx*s+dz*c)*pxPerM)/cvDpr];
+    };
+    drawCarLabels3D(W,H,{refScreen:project2D(rmx,rmy),otherScreen:project2D(omx,omy)});
     drawMiniMapOverlay(W, H);
   }
 
@@ -512,7 +496,8 @@
       const tail = [];
       for (let k = 12; k >= 0; k--) {
         const kt = Math.max(0, t - k * 0.22);
-        tail.push(toXY(sampleAt(car.mx, kt), sampleAt(car.my, kt)));
+        const p = duelMotion.pose(car === D.ref, kt);
+        tail.push(toXY(p.x, p.z));
       }
       for (let i = 1; i < tail.length; i++) {
         ctx.beginPath();
@@ -728,8 +713,8 @@
       }
     }
 
-    const rPt = toXY(sampleAt(D.ref.mx, curT), sampleAt(D.ref.my, curT));
-    const oPt = toXY(sampleAt(D.other.mx, curT), sampleAt(D.other.my, curT));
+    const ref = duelMotion.pose(true, curT), other = duelMotion.pose(false, curT);
+    const rPt = toXY(ref.x, ref.z), oPt = toXY(other.x, other.z);
     const close = Math.hypot(rPt[0] - oPt[0], rPt[1] - oPt[1]) < 38 * s;
     drawMapCar(toXY, oPt[0], oPt[1], D.other, curT, !close, W, H, s);
     drawMapCar(toXY, rPt[0], rPt[1], D.ref, curT, true, W, H, s);
@@ -740,17 +725,18 @@
     const maxT = D.times[D.times.length - 1] || 1;
     tEl.textContent = fmt(curT);
     sc.value = Math.round((curT / maxT) * 1000);
-    const g = sampleAt(D.gaps, curT);
+    const g = duelMotion.gap(curT);
     if (Math.abs(g) < 0.005) {
       gapEl.textContent = "Even";
       gapEl.style.color = "";
     } else if (g > 0) {
-      gapEl.textContent = "▲ " + D.ref.code + " +" + g.toFixed(3) + " s";
-      gapEl.style.color = D.ref.color;
+      gapEl.textContent = D.ref.code + " " + GridPulseMotion.signedDelta(g, true, 3) + " s vs " + D.other.code;
+      gapEl.style.color = "var(--gp-ink)";
     } else {
-      gapEl.textContent = "▲ " + D.other.code + " +" + Math.abs(g).toFixed(3) + " s";
-      gapEl.style.color = D.other.color;
+      gapEl.textContent = D.ref.code + " " + GridPulseMotion.signedDelta(g, true, 3) + " s vs " + D.other.code;
+      gapEl.style.color = "var(--gp-ink)";
     }
+    gapEl.style.setProperty("--gap-team", g >= 0 ? D.ref.color : D.other.color);
     [D.ref, D.other].forEach(function (car, i) {
       document.getElementById("gp_v" + i).textContent = Math.round(sampleAt(car.speed, curT)) + " km/h";
       document.getElementById("gp_g" + i).textContent = car.has_gear === false ? "—" : stepAt(car.gear, curT) || "-";
@@ -781,20 +767,20 @@
   function drawCarLabels3D(W, H, proj) {
     if (!D || !proj) return;
     const s = cvDpr;
-    const g = sampleAt(D.gaps, curT);
+    const g = duelMotion.gap(curT);
     const gapAbs = Math.abs(g);
-    const gapTxt = gapAbs >= 0.005 ? " +" + gapAbs.toFixed(2) + "s" : "";
+    const hasGap = gapAbs >= 0.005;
     const items = [
       {
         car: D.other,
         pt: proj.otherScreen,
-        text: D.other.code + (g > 0.005 ? gapTxt : ""),
+        text: D.other.code + (hasGap ? " " + GridPulseMotion.signedDelta(g, false, 2) + "s" : ""),
         isRef: false,
       },
       {
         car: D.ref,
         pt: proj.refScreen,
-        text: D.ref.code + (g < -0.005 ? gapTxt : ""),
+        text: D.ref.code + (hasGap ? " " + GridPulseMotion.signedDelta(g, true, 2) + "s" : ""),
         isRef: true,
       },
     ].filter(function (item) {
@@ -866,13 +852,12 @@
       cv3d.style.display = "block";
       const proj = chase3d.renderFrame({
         dt: dt,
+        time: curT,
         snapped: !!snapped,
         playing: playing,
         overlays: overlays,
         cssW: W / cvDpr,
         cssH: H / cvDpr,
-        rs: sampleAt(D.ref.s, curT),
-        os: sampleAt(D.other.s, curT),
         rSpeed: sampleAt(D.ref.speed, curT),
         oSpeed: sampleAt(D.other.speed, curT),
         rThrottle: D.ref.has_throttle === false ? 0 : sampleAt(D.ref.throttle, curT),
@@ -890,6 +875,10 @@
       drawFullMap(W, H);
     }
     updateHud();
+    const ref = duelMotion.pose(true,curT), other = duelMotion.pose(false,curT);
+    rootEl.dataset.refX=String(ref.x);rootEl.dataset.refZ=String(ref.z);
+    rootEl.dataset.otherX=String(other.x);rootEl.dataset.otherZ=String(other.z);
+    rootEl.dataset.gapSeconds=String(duelMotion.gap(curT));
     syncStatsDom();
   }
 
@@ -947,12 +936,14 @@
     if (destroyed || !duel) return;
     applyTheme(dark !== false);
 
-    const newKey = [duel.title, duel.session, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration].join("|");
+    const newKey = [duel.motion_version, duel.title, duel.session, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration].join("|");
     if (newKey === dataKey && D) {
       return;
     }
     dataKey = newKey;
     D = duel;
+    gapEl.title = D.ref.code + " relative to " + D.other.code + ": negative = ahead; positive = behind.";
+    duelMotion = GridPulseMotion.createDuelMotion(D);
     curT = 0;
 
     const wt = D.world_track || [];
@@ -977,9 +968,11 @@
       tyreEl.style.borderColor = car.tyre_color;
       tyreEl.textContent = car.tyre;
       document.getElementById("gp_lbl" + i).textContent = car.label;
+      document.getElementById("gp_context" + i).textContent = "L" + car.lap_number + " · " + fmt(car.duration)
+        + (car.sectors ? " · " + car.sectors.map((v,j)=>"S"+(j+1)+" "+(v==null?"—":v.toFixed(3))).join(" / ") : "");
     });
 
-    if (chase3d) chase3d.setData(D);
+    if (chase3d) chase3d.setData(D, duelMotion);
     resizeCanvases();
     snapCamera(0);
     renderFrame(0.016, true);
@@ -1096,9 +1089,20 @@
   } else {
     window.addEventListener("message", function (e) {
       if (e.source === window.parent && e.data && e.data.type === "streamlit:render") {
-        const themeDark = !(e.data.theme && e.data.theme.base === "light");
-        const args = e.data.args || {};
-        const dark = typeof args.dark === "boolean" ? args.dark : themeDark;
+        const args = e.data.args || {}, theme = e.data.theme;
+        // Theme messages reflect frontend switches immediately; the Python hint can be stale.
+        let dark = typeof args.dark === "boolean" ? args.dark : true;
+        if (theme) {
+          if (theme.base === "light" || theme.base === "dark") dark = theme.base === "dark";
+          else if (typeof theme.backgroundColor === "string") {
+            let hex = theme.backgroundColor.replace("#", "");
+            if (hex.length === 3) hex = hex.split("").map(c=>c+c).join("");
+            if (/^[0-9a-f]{6}$/i.test(hex)) {
+              const n = parseInt(hex,16);
+              dark = (.2126*(n>>16)+.7152*((n>>8)&255)+.0722*(n&255)) < 128;
+            }
+          }
+        }
         if (args.duel) setDuelData(args.duel, dark);
       }
     });

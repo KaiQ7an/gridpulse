@@ -457,34 +457,16 @@
     return geo;
   }
 
-  function buildTrackMeshData(worldTrack, trackS, textures) {
+  function buildTrackMeshData(textures, surface) {
     const group = new THREE.Group();
-    const n = worldTrack.length;
+    const frames = surface.frames;
+    const n = frames.length;
     if (n < 4) return group;
-
-    // Precompute smoothed frame (position, forward, right) at every track vertex
-    const frames = [];
-    for (let i = 0; i < n; i++) {
-      const p0 = worldTrack[Math.max(0, i - 1)];
-      const p1 = worldTrack[Math.min(n - 1, i + 1)];
-      const dx = p1[0] - p0[0];
-      const dy = p1[2] - p0[2];
-      const dz = p1[1] - p0[1];
-      const hLen = Math.hypot(dx, dz) || 1;
-      const fx = dx / hLen;
-      const fz = dz / hLen;
-      // right = forward x up = (-fz, 0, fx)
-      frames.push({
-        x: worldTrack[i][0],
-        y: worldTrack[i][2],
-        z: worldTrack[i][1],
-        s: trackS[i] || 0,
-        fx: fx,
-        fz: fz,
-        rx: -fz,
-        rz: fx,
-        dy: dy,
-      });
+    // All surfaces share the envelope used for vehicle grounding and boundary checks.
+    function lateral(lat, f) {
+      if (lat <= -4.8) return -f.left + lat + 5;
+      if (lat >= 4.8) return f.right + lat - 5;
+      return lat;
     }
 
     function addRibbon(lat0, lat1, y0, y1, mat, opts) {
@@ -503,17 +485,18 @@
       for (let i = 0; i < n; i++) {
         const f = frames[i];
         const vOff = i * 6;
-        positions[vOff] = f.x + f.rx * lat0;
+        const leftLat = lateral(lat0, f), rightLat = lateral(lat1, f);
+        positions[vOff] = f.x + f.rx * leftLat;
         positions[vOff + 1] = f.y + y0;
-        positions[vOff + 2] = f.z + f.rz * lat0;
-        positions[vOff + 3] = f.x + f.rx * lat1;
+        positions[vOff + 2] = f.z + f.rz * leftLat;
+        positions[vOff + 3] = f.x + f.rx * rightLat;
         positions[vOff + 4] = f.y + y1;
-        positions[vOff + 5] = f.z + f.rz * lat1;
+        positions[vOff + 5] = f.z + f.rz * rightLat;
 
         const tOff = i * 4;
-        uvs[tOff] = lat0 * uvScaleU;
+        uvs[tOff] = leftLat * uvScaleU;
         uvs[tOff + 1] = f.s * uvScaleV;
-        uvs[tOff + 2] = lat1 * uvScaleU;
+        uvs[tOff + 2] = rightLat * uvScaleU;
         uvs[tOff + 3] = f.s * uvScaleV;
 
         if (kerbed) {
@@ -575,7 +558,7 @@
     addRibbon(-7.8, -5.85, -0.012, -0.005, runoffMat, { receiveShadow: true });
     addRibbon(5.85, 7.8, -0.005, -0.012, runoffMat, { receiveShadow: true });
 
-    // 3. Main track tarmac (±5.0m corridor centered on GPS reference trajectory), world-locked UVs
+    // 3. Main tarmac follows the shared two-driver envelope, with world-locked UVs.
     const asphaltMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: textures.asphaltColor,
@@ -641,8 +624,8 @@
       for (let i = 0; i < n; i++) {
         const f = frames[i];
         const off = i * 6;
-        const wx = f.x + f.rx * lat;
-        const wz = f.z + f.rz * lat;
+        const wx = f.x + f.rx * lateral(lat, f);
+        const wz = f.z + f.rz * lateral(lat, f);
         positions[off] = wx;
         positions[off + 1] = f.y - 0.04;
         positions[off + 2] = wz;
@@ -672,7 +655,7 @@
 
     // 8. Start/finish painted grid line at s = 0
     if (frames.length > 2) {
-      const f0 = frames[0];
+      const f0 = frames.find(f => f.s >= 0) || frames[0];
       const sfCv = document.createElement("canvas");
       sfCv.width = 256;
       sfCv.height = 32;
@@ -686,7 +669,7 @@
       const sfTex = new THREE.CanvasTexture(sfCv);
       setSRGBTexture(sfTex);
       const sfMesh = new THREE.Mesh(
-        new THREE.PlaneGeometry(1.4, 9.4),
+        new THREE.PlaneGeometry(1.4, f0.left + f0.right - 0.6),
         new THREE.MeshStandardMaterial({
           map: sfTex,
           roughness: 0.70,
@@ -699,7 +682,7 @@
       sfMesh.rotation.order = "YXZ";
       sfMesh.rotation.x = -Math.PI * 0.5;
       sfMesh.rotation.y = -Math.atan2(f0.fz, f0.fx);
-      sfMesh.position.set(f0.x, f0.y + 0.005, f0.z);
+      sfMesh.position.set(f0.x + f0.rx * (f0.right - f0.left) / 2, f0.y + 0.005, f0.z + f0.rz * (f0.right - f0.left) / 2);
       sfMesh.receiveShadow = true;
       group.add(sfMesh);
     }
@@ -1259,7 +1242,7 @@
     scene.add(sun);
     scene.add(sun.target);
 
-    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.35, 900);
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.35, 10000);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
     const asphalt = buildAsphaltTextures(maxAniso);
@@ -1275,94 +1258,41 @@
     let trailOther = null;
     let cornerGroup = null;
     let duelRef = null;
-    let worldTrack = [];
-    let trackS = [];
-    let lapM = 1;
     let dataSignature = "";
     let destroyed = false;
 
-    const camEyePos = new THREE.Vector3();
-    const camEyeVel = new THREE.Vector3();
-    const camLookPos = new THREE.Vector3();
-    const camLookVel = new THREE.Vector3();
-    const _tmpEye = new THREE.Vector3();
-    const _tmpLook = new THREE.Vector3();
+    let sharedMotion = null;
+    let motionPath = null;
+    let cameraRig = null;
+    let roadSurface = null;
+    let refTrajectory = null;
+    let otherTrajectory = null;
     const _tmpProj = new THREE.Vector3();
-    let camInited = false;
-
-    // Second-order critically damped spring step (zero overshoot, zero GC allocations)
-    function springStep(pos, vel, target, stiffness, dt) {
-      const subDt = Math.min(0.033, Math.max(0.001, dt));
-      const damping = 2.0 * Math.sqrt(stiffness);
-      const ax = stiffness * (target.x - pos.x) - damping * vel.x;
-      const ay = stiffness * (target.y - pos.y) - damping * vel.y;
-      const az = stiffness * (target.z - pos.z) - damping * vel.z;
-      vel.x += ax * subDt;
-      vel.y += ay * subDt;
-      vel.z += az * subDt;
-      pos.x += vel.x * subDt;
-      pos.y += vel.y * subDt;
-      pos.z += vel.z * subDt;
-    }
-
-    function pathPosAtS(s) {
-      const N = worldTrack.length;
-      if (!N) return [0, 0, 0];
-      const sc = ((s % lapM) + lapM) % lapM;
-      let lo = 0;
-      let hi = N - 1;
-      if (sc <= trackS[0]) {
-        lo = 0;
-        hi = 0;
-      } else if (sc >= trackS[N - 1]) {
-        lo = N - 1;
-        hi = N - 1;
-      } else {
-        while (hi - lo > 1) {
-          const mid = (lo + hi) >> 1;
-          if (trackS[mid] <= sc) lo = mid;
-          else hi = mid;
-        }
-      }
-      const span = Math.max(1e-6, trackS[hi] - trackS[lo]);
-      const f = lo === hi ? 0 : (sc - trackS[lo]) / span;
-      const a = worldTrack[lo];
-      const b = worldTrack[hi];
-      return [
-        a[0] + f * (b[0] - a[0]),
-        a[2] + f * (b[2] - a[2]), // elevation Y
-        a[1] + f * (b[1] - a[1]), // Z
-      ];
+    const groundMatrix = new THREE.Matrix4();
+    const groundForward = new THREE.Vector3(), groundUp = new THREE.Vector3(), groundSide = new THREE.Vector3();
+    function placeCar(rig, pose, station) {
+      const placed = pose.ground || GridPulseMotion.placeOnRoad(roadSurface, pose, station);
+      groundForward.fromArray(placed.forward); groundUp.fromArray(placed.up); groundSide.fromArray(placed.side);
+      rig.quaternion.setFromRotationMatrix(groundMatrix.makeBasis(groundForward, groundUp, groundSide));
+      rig.position.set(placed.x, placed.y, placed.z);
+      pose.x = placed.x; pose.y = placed.y; pose.z = placed.z;
+      if (placed.clamped && stats) stats.surfaceCorrections = (stats.surfaceCorrections || 0) + 1;
     }
 
     function pathStateAtS(s) {
-      const p = pathPosAtS(s);
-      const pB = pathPosAtS(s - 3.0);
-      const pF = pathPosAtS(s + 3.0);
-      const dx = pF[0] - pB[0];
-      const dy = pF[1] - pB[1];
-      const dz = pF[2] - pB[2];
-      const hLen = Math.hypot(dx, dz) || 1;
-      const ang = Math.atan2(dz, dx);
-      const pitch = Math.atan2(dy, hLen);
-      return {
-        x: p[0],
-        y: p[1],
-        z: p[2],
-        ang: ang,
-        pitch: pitch,
-        nx: -dz / hLen,
-        nz: dx / hLen,
-      };
+      return motionPath.sample(s);
     }
 
-    function updateTrail(trail, sNow) {
+    function updateTrail(trail, sNow, trajectory, now, speed) {
       const pos = trail.positions;
       const segs = trail.segments;
       const step = 1.15;
       const w = 0.085;
       for (let i = 0; i <= segs; i++) {
-        const st = pathStateAtS(sNow - 2.65 - i * step);
+        const metresBehind = 2.65 + i * step;
+        const st = trajectory.sample(now - metresBehind / Math.max(5, speed / 3.6));
+        const ground = roadSurface.sample(st.x, st.z, st.fraction * duelRef.lap_m);
+        st.y = ground ? ground.height : pathStateAtS(sNow - metresBehind).y;
         const off = i * 6;
         pos[off] = st.x - st.nx * w;
         pos[off + 1] = st.y + 0.015;
@@ -1385,32 +1315,34 @@
       trailRef = null;
       trailOther = null;
       cornerGroup = null;
-      camInited = false;
+      cameraRig = null;
     }
 
-    function setData(D) {
+    function setData(D, motion) {
       if (destroyed || !D) return;
-      const sig = [D.title, D.session, D.lap_m, D.ref.code, D.other.code, D.ref.duration, D.other.duration].join("|");
+      const sig = [D.motion_version, D.title, D.session, D.lap_m, D.ref.code, D.other.code, D.ref.duration, D.other.duration].join("|");
       if (sig === dataSignature && duelGroup) {
         duelRef = D;
         return;
       }
       dataSignature = sig;
       duelRef = D;
-      worldTrack = D.world_track || [];
-      trackS = D.track_s || [];
-      lapM = D.lap_m || 1;
-
       clearDuelScene();
+      sharedMotion = motion || GridPulseMotion.createDuelMotion(D);
+      motionPath = sharedMotion.path;
+      cameraRig = GridPulseMotion.createCameraRig(motionPath);
+      refTrajectory = sharedMotion.trajectories[0];
+      otherTrajectory = sharedMotion.trajectories[1];
+      roadSurface = sharedMotion.road;
       duelGroup = new THREE.Group();
       scene.add(duelGroup);
 
-      const trackMesh = buildTrackMeshData(worldTrack, trackS, {
+      const trackMesh = buildTrackMeshData({
         asphaltColor: asphalt.colorTex,
         asphaltBump: asphalt.bumpTex,
         kerbTex: kerbTex,
         vergeTex: vergeTex,
-      });
+      }, roadSurface);
       duelGroup.add(trackMesh);
 
       // Trackside corner marker poles (toggled cleanly by Overlays control)
@@ -1420,8 +1352,9 @@
       const poleMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.5, metalness: 0.4 });
       (D.corners || []).forEach(function (c) {
         const st = pathStateAtS(c.d || 0);
-        const px = st.x + st.nx * 6.45;
-        const pz = st.z + st.nz * 6.45;
+        const outside = roadSurface.frameAt(c.d || 0).right + 1.45;
+        const px = st.x + st.nx * outside;
+        const pz = st.z + st.nz * outside;
         const pole = new THREE.Mesh(poleGeo, poleMat);
         pole.position.set(px, st.y + 1.08, pz);
         pole.castShadow = true;
@@ -1478,52 +1411,43 @@
     function renderFrame(state) {
       if (destroyed || !duelRef || !carRef || !carOther) return null;
       const dt = state.dt || 0.016;
-      const rs = state.rs;
-      const os = state.os;
-      const pRef = pathStateAtS(rs);
-      const pOther = pathStateAtS(os);
+      const time = state.time;
+      const pRef = sharedMotion.pose(true, time);
+      const pOther = sharedMotion.pose(false, time);
+      const cameraDistance = pRef.fraction * duelRef.lap_m;
+      const otherDistance = pOther.fraction * duelRef.lap_m;
+      // Query the actual asphalt triangles at all four tyre contacts.
+      placeCar(carRef.rig, pRef, cameraDistance);
+      placeCar(carOther.rig, pOther, otherDistance);
 
       // Update Ref car kinematics strictly from measured travelled distance `rs` & track pitch
-      carRef.rig.position.set(pRef.x, pRef.y, pRef.z);
-      carRef.rig.rotation.order = "YXZ";
-      carRef.rig.rotation.y = -pRef.ang;
-      carRef.rig.rotation.z = pRef.pitch;
 
-      const rSteer = clamp(-angDiff(pathStateAtS(rs + 8.5).ang, pRef.ang) * 1.35, -0.34, 0.34);
+      const rSteer = clamp(-angDiff(refTrajectory.sample(time + 0.18).ang, pRef.ang) * 1.35, -0.34, 0.34);
       for (let i = 0; i < carRef.steerPivots.length; i++) carRef.steerPivots[i].rotation.y = rSteer;
       for (let i = 0; i < carRef.spinWheels.length; i++) {
-        carRef.spinWheels[i].rotation.z = -(rs / carRef.wheelRadii[i]);
+        carRef.spinWheels[i].rotation.z = -(pRef.distance / carRef.wheelRadii[i]);
       }
       const rBrk = state.rBrake >= 50;
-      const rThr = state.rThrottle >= 85;
       // Fixed race-trim wing flap (no unverified DRS heuristic); subtle illustrative suspension pitch decoupled from path
       carRef.drsPivot.rotation.z = 0.0;
-      const rTargetPitch = rBrk ? -0.007 : rThr ? 0.003 : 0.0;
-      carRef.pitchRad += (rTargetPitch - carRef.pitchRad) * Math.min(1, 10 * dt);
-      carRef.bodyGroup.rotation.z = carRef.pitchRad;
+      // No measured suspension travel: do not add synthetic braking/acceleration rocking.
+      carRef.bodyGroup.rotation.z = 0;
       carRef.tailLightMat.emissiveIntensity = rBrk ? 1.5 : 0.0;
 
       // Update Other comparison car kinematics & overlap ghost transparency (Ref always stays 100% solid)
-      carOther.rig.position.set(pOther.x, pOther.y, pOther.z);
-      carOther.rig.rotation.order = "YXZ";
-      carOther.rig.rotation.y = -pOther.ang;
-      carOther.rig.rotation.z = pOther.pitch;
 
-      const oSteer = clamp(-angDiff(pathStateAtS(os + 8.5).ang, pOther.ang) * 1.35, -0.34, 0.34);
+      const oSteer = clamp(-angDiff(otherTrajectory.sample(time + 0.18).ang, pOther.ang) * 1.35, -0.34, 0.34);
       for (let i = 0; i < carOther.steerPivots.length; i++) carOther.steerPivots[i].rotation.y = oSteer;
       for (let i = 0; i < carOther.spinWheels.length; i++) {
-        carOther.spinWheels[i].rotation.z = -(os / carOther.wheelRadii[i]);
+        carOther.spinWheels[i].rotation.z = -(pOther.distance / carOther.wheelRadii[i]);
       }
       const oBrk = state.oBrake >= 50;
-      const oThr = state.oThrottle >= 85;
       carOther.drsPivot.rotation.z = 0.0;
-      const oTargetPitch = oBrk ? -0.007 : oThr ? 0.003 : 0.0;
-      carOther.pitchRad += (oTargetPitch - carOther.pitchRad) * Math.min(1, 10 * dt);
-      carOther.bodyGroup.rotation.z = carOther.pitchRad;
+      carOther.bodyGroup.rotation.z = 0;
       carOther.tailLightMat.emissiveIntensity = oBrk ? 1.5 : 0.0;
 
       // Smooth fade on comparison car only when overlapping (|rs - os| in 3.5..6.5m)
-      const sep = Math.abs(rs - os);
+      const sep = Math.hypot(pRef.x - pOther.x, pRef.z - pOther.z);
       const overlapAlpha = sep >= 6.5 ? 1.0 : sep <= 3.5 ? 0.50 : 0.50 + 0.50 * ((sep - 3.5) / 3.0);
       setGhostOpacity(carOther, overlapAlpha);
 
@@ -1533,31 +1457,21 @@
       trailOther.mesh.visible = showOv;
       if (cornerGroup) cornerGroup.visible = showOv;
       if (showOv) {
-        updateTrail(trailRef, rs);
-        updateTrail(trailOther, os);
+        updateTrail(trailRef, cameraDistance, refTrajectory, time, state.rSpeed);
+        updateTrail(trailOther, otherDistance, otherTrajectory, time, state.oSpeed);
       }
 
-      // Critically damped spring-damper chase camera (lower broadcast angle so near & far cars read cleanly)
-      const pCam = pathStateAtS(rs - 8.6);
-      const pLook = pathStateAtS(rs + 12.2);
-      _tmpEye.set(pCam.x, pCam.y + 2.08, pCam.z);
-      _tmpLook.set(pLook.x, pLook.y + 0.78, pLook.z);
-
-      if (!camInited || state.snapped) {
-        camEyePos.copy(_tmpEye);
-        camLookPos.copy(_tmpLook);
-        camEyeVel.set(0, 0, 0);
-        camLookVel.set(0, 0, 0);
-        camInited = true;
-      } else {
-        springStep(camEyePos, camEyeVel, _tmpEye, 115, dt);
-        springStep(camLookPos, camLookVel, _tmpLook, 135, dt);
-      }
-      camera.position.copy(camEyePos);
-      camera.lookAt(camLookPos);
+      // Follow the rendered cars, not a second independent position timeline that can leave them behind.
+      const pose = cameraRig.update(cameraDistance, dt, !!state.snapped, {
+        anchor: [(pRef.x + pOther.x) / 2, (pRef.y + pOther.y) / 2, (pRef.z + pOther.z) / 2],
+        span: sep, fov: camera.fov, aspect: camera.aspect,
+      });
+      camera.position.set(pose.eye[0], pose.eye[1], pose.eye[2]);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(pose.look[0], pose.look[1], pose.look[2]);
       camera.updateMatrixWorld();
 
-      skyDome.position.copy(camEyePos);
+      skyDome.position.copy(camera.position);
       const sx = Math.round(pRef.x * 4) * 0.25;
       const sy = Math.round(pRef.y * 4) * 0.25;
       const sz = Math.round(pRef.z * 4) * 0.25;

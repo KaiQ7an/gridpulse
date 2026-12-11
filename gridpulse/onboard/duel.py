@@ -103,6 +103,97 @@ def _smoothed_headings(x: np.ndarray, y: np.ndarray) -> np.ndarray:
     return pd.Series(raw).rolling(7, center=True, min_periods=1).mean().to_numpy()
 
 
+def _observed_trajectory(lap: DriverLap, rotation: float, metres_per_unit: float) -> dict | None:
+    """Keep this driver's GPS line, with bounded local denoising rather than a shared racing line."""
+    tel = lap.telemetry.copy()
+    times = _seconds(tel["PositionTime"] if "PositionTime" in tel else tel["Time"])
+    xy = tel[["X", "Y"]].apply(pd.to_numeric, errors="coerce").to_numpy(float)
+    valid = np.isfinite(times) & np.isfinite(xy).all(axis=1)
+    if "PositionOffsetS" in tel:
+        valid &= tel.PositionOffsetS.fillna(float("inf")).to_numpy(float) <= 0.5
+    points = pd.DataFrame({"t": times[valid], "x": xy[valid, 0], "y": xy[valid, 1]})
+    points = points.sort_values("t").drop_duplicates("t", keep="last")
+    if len(points) < 20 or points.t.diff().max() > 4:
+        return None
+    t = points.t.to_numpy(float)
+    coords = points[["x", "y"]].to_numpy(float)
+    smooth = coords.copy()
+    for i, ti in enumerate(t):
+        mask = np.abs(t - ti) <= 0.45
+        if mask.sum() < 3:
+            continue
+        dt = t[mask] - ti
+        design = np.column_stack([np.ones(len(dt)), dt, dt * dt])
+        weights = np.exp(-0.5 * (dt / 0.25) ** 2)
+        # Work relative to this GPS point to keep the local fit numerically well scaled.
+        fitted = np.linalg.lstsq(design * weights[:, None],
+                                 (coords[mask] - coords[i]) * weights[:, None], rcond=None)[0][0]
+        max_shift = 1.0 / max(metres_per_unit, 1e-9)
+        smooth[i] += fitted * min(1.0, max_shift / max(np.linalg.norm(fitted), 1e-9))
+    x, y = rotate(smooth[:, 0], smooth[:, 1], rotation)
+    control_t = _seconds(tel["Time"])
+    control_v = pd.to_numeric(tel["Speed"], errors="coerce").to_numpy(float)
+    usable = np.isfinite(control_t) & np.isfinite(control_v)
+    if usable.sum() < 2:
+        return None
+    controls = pd.DataFrame({"t": control_t[usable], "v": control_v[usable]}).sort_values("t")
+    controls = controls.drop_duplicates("t", keep="last")
+    duration = lap.lap_time.total_seconds()
+    motion_t = np.unique(np.r_[0.0, controls.t[(controls.t > 0) & (controls.t < duration)], duration])
+    motion_v = np.maximum(0, np.interp(motion_t, controls.t, controls.v)) / 3.6
+    motion_d = np.r_[0.0, np.cumsum(np.diff(motion_t) * (motion_v[1:] + motion_v[:-1]) / 2)]
+    if motion_d[-1] <= 0:
+        return None
+    return {"time": t, "x": x, "y": -y, "motion_time": motion_t, "motion_distance": motion_d,
+            "motion_speed": motion_v}
+
+
+
+def _align_lap_gates(lines: tuple[dict, dict], metres_per_unit: float) -> np.ndarray | None:
+    """Infer one shared timing plane; GPS packet endpoints are not timing-line crossings."""
+    ref = lines[0]
+    xy = np.column_stack([ref["x"], ref["y"]])
+    forward0 = xy[1] - xy[0]
+    forward1 = xy[-1] - xy[-2]
+    forward0 /= max(np.linalg.norm(forward0), 1e-9)
+    forward1 /= max(np.linalg.norm(forward1), 1e-9)
+    if np.linalg.norm(xy[-1] - xy[0]) * metres_per_unit > 120 or forward0 @ forward1 < 0.8:
+        return None  # Open/incomplete traces must not be forced into a circuit.
+    md, mt = ref["motion_distance"], ref["motion_time"]
+    before = np.interp(max(0.0, ref["time"][0]), mt, md) / metres_per_unit
+    after = (md[-1] - np.interp(ref["time"][-1], mt, md)) / metres_per_unit
+    gate = (xy[0] - forward0 * before + xy[-1] + forward1 * after) / 2
+    forward = forward0 + forward1
+    forward /= np.linalg.norm(forward)
+    prepared = []
+    for line in lines:
+        points = np.column_stack([line["x"], line["y"]])
+        along = (points - gate) @ forward
+        n = len(points)
+        start = next((i for i in range(min(n // 8, 20)) if along[i] >= 0), 0)
+        end = next((i for i in range(n - 1, max(n * 7 // 8, n - 21), -1) if along[i] <= 0), n - 1)
+        a = points[min(start + 1, end)] - points[start]
+        b = points[end] - points[max(start, end - 1)]
+        a /= max(np.linalg.norm(a), 1e-9)
+        b /= max(np.linalg.norm(b), 1e-9)
+        if min(a @ forward, b @ forward) < 0.7:
+            return None
+        first = points[start] - a * along[start] / (a @ forward)
+        last = points[end] - b * along[end] / (b @ forward)
+        duration = line["motion_time"][-1]
+        interior = np.arange(start, end + 1)
+        interior = interior[(line["time"][interior] > 1e-6) & (line["time"][interior] < duration - 1e-6)]
+        # Preserve lateral racing-line differences; only the timing-plane crossings are added/trimmed.
+        keep = (np.linalg.norm(points[interior] - first, axis=1) > 0.01 / metres_per_unit)
+        keep &= np.linalg.norm(points[interior] - last, axis=1) > 0.01 / metres_per_unit
+        interior = interior[keep]
+        prepared.append((line, np.vstack([first, points[interior], last]),
+                         np.r_[0.0, line["time"][interior], duration]))
+    for line, points, times in prepared:
+        line["x"], line["y"], line["time"] = points[:, 0], points[:, 1], times
+    return gate
+
+
 def _sample_lap(lap: DriverLap, s_grid: np.ndarray, path_x: np.ndarray, path_y: np.ndarray,
                 path_z: np.ndarray, path_heading: np.ndarray, grid_t: np.ndarray,
                 track_d: np.ndarray | None = None) -> dict:
@@ -196,6 +287,26 @@ def _sample_lap(lap: DriverLap, s_grid: np.ndarray, path_x: np.ndarray, path_y: 
     }
 
 
+def _visual_progress(x: np.ndarray, y: np.ndarray, track: list[list[float]],
+                     track_s: list[float], expected: np.ndarray) -> np.ndarray:
+    """Locate the displayed GPS line on the shared track before comparing arrival times."""
+    path = np.asarray(track, dtype=float)[:, :2]
+    stations = np.asarray(track_s, dtype=float)
+    vectors = np.diff(path, axis=0)
+    lengths2 = np.maximum(np.sum(vectors * vectors, axis=1), 1e-12)
+    window = max(12, int(len(path) * 0.08))
+    progress = []
+    for point, guess in zip(np.column_stack([x, y]), expected):
+        centre = int(np.searchsorted(stations, guess))
+        lo, hi = max(0, centre - window), min(len(vectors), centre + window)
+        v = vectors[lo:hi]
+        fraction = np.clip(np.sum((point - path[lo:hi]) * v, axis=1) / lengths2[lo:hi], 0, 1)
+        nearest = path[lo:hi] + fraction[:, None] * v
+        i = int(np.argmin(np.sum((nearest - point) ** 2, axis=1)))
+        progress.append(stations[lo + i] + fraction[i] * (stations[lo + i + 1] - stations[lo + i]))
+    return np.maximum.accumulate(progress)
+
+
 def _live_gap(times: np.ndarray, ref_s: dict, other_s: dict) -> np.ndarray:
     """Gap in seconds (>0 means ref is ahead) at every animation frame."""
     ref_p, other_p = np.maximum.accumulate(ref_s["progress"]), np.maximum.accumulate(other_s["progress"])
@@ -205,6 +316,7 @@ def _live_gap(times: np.ndarray, ref_s: dict, other_s: dict) -> np.ndarray:
     first_finish = min(ref_s["duration"], other_s["duration"])
     smooth = pd.Series(raw).rolling(5, center=True, min_periods=1).mean().to_numpy()
     gap = np.where(times >= first_finish, final_gap, smooth)
+    gap[(times < first_finish) & np.isclose(ref_p, other_p, atol=1e-6)] = 0
     gap[0] = 0.0
     return np.round(gap, 3)
 
@@ -378,6 +490,44 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     lap_m = float(ref_tel["Distance"].max()) or path_raw_len
     m_per_unit = lap_m / path_raw_len
     z_base = float(path_z.min())
+    ref_line = _observed_trajectory(data.ref, data.rotation, m_per_unit)
+    other_line = _observed_trajectory(data.other, data.rotation, m_per_unit)
+    if ref_line is None or other_line is None:
+        return None
+    gate = _align_lap_gates((ref_line, other_line), m_per_unit)
+    if gate is not None:
+        # Build one closed road, rather than overlapping two extrapolated end caps.
+        road = np.column_stack([path_x, path_y, path_z])
+        join = np.r_[gate, (path_z[0] + path_z[-1]) / 2]
+        road = np.vstack([join, road, join])
+        keep = np.r_[True, np.linalg.norm(np.diff(road[:, :2], axis=0), axis=1) > 1e-6]
+        road = road[keep]
+        road[-1] = road[0]
+        arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(road[:, :2], axis=0), axis=1))]
+        s_grid = arc / arc[-1] * path_raw_len
+        path_x, path_y, path_z = road.T
+        path_heading = _smoothed_headings(path_x, path_y)
+        caveats.append("Start/finish crossings share one inferred timing plane. Post-finish motion is illustrative, using the last measured speed.")
+    for sample, line in ((ref_s, ref_line), (other_s, other_line)):
+        arc = np.r_[0, np.cumsum(np.hypot(np.diff(line["x"]), np.diff(line["y"])))]
+        progress = np.interp(times, line["motion_time"], line["motion_distance"])
+        distance = progress / line["motion_distance"][-1] * arc[-1]
+        sample["x"] = np.interp(distance, arc, line["x"])
+        sample["y"] = np.interp(distance, arc, line["y"])
+        sample["heading"] = np.interp(distance, arc, _smoothed_headings(line["x"], line["y"]))
+        if gate is not None:
+            rollout = np.maximum(0, times - line["motion_time"][-1]) * line["motion_speed"][-1]
+            rollout *= arc[-1] / line["motion_distance"][-1]
+            finished = times > line["motion_time"][-1]
+            u = np.clip(rollout * m_per_unit / 100, 0, 1)
+            fade = 1 - 3 * u * u + 2 * u * u * u
+            for axis in ("x", "y"):
+                continued = np.interp(rollout, arc, line[axis]) + (line[axis][-1] - line[axis][0]) * fade
+                sample[axis][finished] = continued[finished]
+            sample["heading"][finished] = np.interp(rollout, arc, _smoothed_headings(line["x"], line["y"]))[finished]
+    caveats.append("Each car follows its own observed GPS line with local denoising (at most 1 m per point). "
+                   "Motion uses measured-speed integration with one whole-lap length calibration, not GPS packet velocity. "
+                   "Gaps remain interpolated. The schematic road envelope contains both GPS lines; it is not a survey of track limits.")
 
     def to_metres(xs: np.ndarray, ys: np.ndarray, zs: np.ndarray | None = None) -> tuple:
         mx = np.round((xs - bounds.cx) * m_per_unit, 2)
@@ -424,6 +574,12 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     ox_n, oy_n = bounds.map_points(other_s["x"], other_s["y"])
     rmx, rmy, rmz = to_metres(ref_s["x"], ref_s["y"], ref_s["z"])
     omx, omy, omz = to_metres(other_s["x"], other_s["y"], other_s["z"])
+    # The display now uses each driver's measured-speed/GPS trajectory. Its timing labels
+    # must compare those rendered positions, not the old common-line progress model.
+    for sample, line, px, py in ((ref_s, ref_line, rmx, rmy), (other_s, other_line, omx, omy)):
+        expected = np.interp(times, line["motion_time"], line["motion_distance"])
+        expected = expected / line["motion_distance"][-1] * lap_m
+        sample["progress"] = _visual_progress(px, py, world_track, track_s, expected) / m_per_unit
     gaps = _live_gap(times, ref_s, other_s)
     if spatial_ok:
         microsectors, zones = _track_advantage_zones(
@@ -433,9 +589,10 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     else:
         microsectors, zones = [], []
 
-    def pack(lap: DriverLap, sample: dict, px: np.ndarray, py: np.ndarray,
+    def pack(lap: DriverLap, sample: dict, line: dict, px: np.ndarray, py: np.ndarray,
              mx: np.ndarray, my: np.ndarray, mz: np.ndarray, color: str, dash: str, label: str) -> dict:
         comp = str(lap.compound or "SOFT").upper()
+        lx, ly = to_metres(line["x"], line["y"])
         return {
             "code": lap.driver,
             "label": label,
@@ -444,6 +601,8 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
             "tyre_color": TYRE_RING.get(comp, "#E2E8F0"),
             "dashed": dash == "dash",
             "duration": round(sample["duration"], 3),
+            "lap_number": int(lap.lap_number),
+            "sectors": [None if pd.isna(v) else round(v.total_seconds(), 3) for v in lap.sectors],
             "x": px.tolist(),
             "y": py.tolist(),
             "mx": mx.tolist(),
@@ -451,6 +610,12 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
             "mz": mz.tolist(),
             "s": np.round(sample["progress"] * m_per_unit, 2).tolist(),
             "heading": np.round(sample["heading"], 4).tolist(),
+            "trajectory": {"times": np.round(line["time"], 6).tolist(),
+                           "points": np.column_stack([lx, ly, np.zeros(len(lx))]).tolist(),
+                           "continue_after_finish": gate is not None,
+                           "motion": {"times": np.round(line["motion_time"], 6).tolist(),
+                                      "distances": np.round(line["motion_distance"], 6).tolist(),
+                                      "speeds": np.round(line["motion_speed"], 6).tolist()}},
             "speed": sample["speed"].tolist(),
             "throttle": sample["throttle"].tolist(),
             "brake": sample["brake"].tolist(),
@@ -465,6 +630,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     names = display_names or data.labels
     return {
         "title": data.name,
+        "motion_version": 8,
         "session": data.session_name,
         "lap_m": round(lap_m, 2),
         "times": np.round(times, 3).tolist(),
@@ -476,8 +642,8 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
         "microsectors": microsectors,
         "zones": zones,
         "caveats": caveats,
-        "ref": pack(data.ref, ref_s, rx_n, ry_n, rmx, rmy, rmz, data.colors[0], data.dashes[0], names[0]),
-        "other": pack(data.other, other_s, ox_n, oy_n, omx, omy, omz, data.colors[1], data.dashes[1], names[1]),
+        "ref": pack(data.ref, ref_s, ref_line, rx_n, ry_n, rmx, rmy, rmz, data.colors[0], data.dashes[0], names[0]),
+        "other": pack(data.other, other_s, other_line, ox_n, oy_n, omx, omy, omz, data.colors[1], data.dashes[1], names[1]),
     }
 
 
@@ -486,17 +652,13 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
     boot = json.dumps({"duel": duel, "dark": dark}, separators=(",", ":")).replace("</", "<\\/")
     html_src = read_asset("index.html")
     css_src = read_asset("player.css")
-    scripts = "\n".join(
-        f"<script>\n{read_asset(name)}\n</script>"
-        for name in ("three.min.js", "chase3d.js", "player.js")
-    )
     html_src = html_src.replace('<link rel="stylesheet" href="./player.css">', f"<style>\n{css_src}\n</style>")
-    html_src = html_src.replace(
-        '<script src="./three.min.js"></script>\n'
-        '<script src="./chase3d.js"></script>\n'
-        '<script src="./player.js"></script>',
-        f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n{scripts}',
-    )
+    html_src = html_src.replace('<script src="./three.min.js"></script>',
+                                f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
+                                f'<script>\n{read_asset("three.min.js")}\n</script>')
+    for name in ("motion.js", "chase3d.js", "player.js"):
+        html_src = html_src.replace(f'<script src="./{name}?v=motion8"></script>',
+                                    f'<script>\n{read_asset(name)}\n</script>')
     return html_src
 
 
@@ -624,10 +786,9 @@ def render_duel_gif(duel: dict, *, max_frames: int = 96, width: int = 840, heigh
         gap = duel["gaps"][i]
         if abs(gap) < 0.005:
             gap_txt, gap_col = "EVEN", ink
-        elif gap > 0:
-            gap_txt, gap_col = f"{duel['ref']['code']} +{gap:.3f} s", c_ref
         else:
-            gap_txt, gap_col = f"{duel['other']['code']} +{abs(gap):.3f} s", c_other
+            gap_txt = f"{duel['ref']['code']} {-gap:+.3f} s"
+            gap_col = c_ref if gap > 0 else c_other
         d.text((width - 148, 34), gap_txt, fill=gap_col, font=font_lg)
 
         for car, col, side_x in ((duel["other"], c_other, width // 2 + 12), (duel["ref"], c_ref, 18)):

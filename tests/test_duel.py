@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 from test_interactive_features import LapWeekend
 
 from gridpulse.onboard.data import DriverLap, OnboardData
-from gridpulse.onboard.duel import build_track_duel, duel_player_html, render_duel_gif
+from gridpulse.onboard.duel import _live_gap, _visual_progress, build_track_duel, duel_player_html, render_duel_gif
 from gridpulse.pitwall import charts, quali_page
 from gridpulse.quali.data import QualiData
 from gridpulse.sources import openf1
@@ -73,9 +73,7 @@ def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():
     desynced = _circle_lap("NOR", 81.0)
     desynced.telemetry["PositionOffsetS"] = 10.0  # 10 s GPS/telemetry offset flagged by comparison_issues
     duel_bad = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, desynced, corners, 0.0))
-    assert duel_bad is not None
-    assert duel_bad["zones"] == [] and duel_bad["microsectors"] == []
-    assert any("offset exceeds 0.5 s" in c for c in duel_bad["caveats"])
+    assert duel_bad is None  # No synchronized GPS line: do not substitute the shared road centre.
 
 
 def test_identical_variable_speed_telemetry_has_zero_ghost_gap():
@@ -107,6 +105,38 @@ def test_identical_variable_speed_telemetry_has_zero_ghost_gap():
     sep_m = np.hypot(np.subtract(duel["ref"]["mx"], duel["other"]["mx"]),
                      np.subtract(duel["ref"]["my"], duel["other"]["my"]))
     assert float(np.max(sep_m)) == 0.0
+
+
+def test_duel_preserves_different_observed_driver_lines():
+    ref = _circle_lap("VER", 80)
+    other = _circle_lap("NOR", 80)
+    angle = np.linspace(0, 2 * np.pi, len(other.telemetry))
+    # An intentionally different, non-optimal GPS line at the same lap progress.
+    offset = 6 * np.sin(2 * angle) ** 2
+    other.telemetry["X"] += offset * np.cos(angle)
+    other.telemetry["Y"] += offset * np.sin(angle)
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    duel = build_track_duel(OnboardData("GPS lines", "Qualifying", ref, other, corners, 0))
+    separation = np.hypot(np.subtract(duel["ref"]["mx"], duel["other"]["mx"]),
+                          np.subtract(duel["ref"]["my"], duel["other"]["my"]))
+    assert separation.max() > 2  # Shared-centreline rendering previously collapsed this to zero.
+    ref_points = np.asarray(duel["ref"]["trajectory"]["points"])
+    other_points = np.asarray(duel["other"]["trajectory"]["points"])
+    assert not np.allclose(ref_points, other_points)
+    assert len(duel["ref"]["trajectory"]["times"]) == len(ref.telemetry)
+
+
+def test_gap_uses_displayed_positions_instead_of_previous_progress_model():
+    times = np.linspace(0, 10, 101)
+    track = [[0, 0, 0], [50, 0, 0], [100, 0, 0]]
+    stations = [0, 50, 100]
+    ref_progress = _visual_progress(times * 10, np.zeros(len(times)), track, stations, times * 8)
+    other_progress = _visual_progress(times * 8, np.full(len(times), 2), track, stations, times * 10)
+    gap = _live_gap(times, {"progress": ref_progress, "duration": 10},
+                    {"progress": other_progress, "duration": 12.5})
+    assert ref_progress[40] > other_progress[40]
+    assert gap[40] > 0  # Reference is visually ahead; signed reference delta is therefore negative.
+    assert gap[-1] == 2.5
 
 
 def test_quali_progression_chart_plots_cutoffs_and_drivers():
@@ -192,3 +222,49 @@ def test_build_duel_marks_missing_control_channels_unknown():
     assert duel is not None
     assert duel["ref"]["has_throttle"] and duel["ref"]["has_brake"] and duel["ref"]["has_gear"]
     assert not duel["other"]["has_throttle"] and not duel["other"]["has_brake"] and not duel["other"]["has_gear"]
+
+
+def test_inferred_timing_plane_aligns_packet_endpoints_and_keeps_lateral_lines():
+    from gridpulse.onboard.duel import _align_lap_gates, _observed_trajectory
+
+    ref, other = _circle_lap("HAD", 80), _circle_lap("ANT", 80.12)
+    # GPS packets arrive on either side of the timing line at different elapsed times.
+    ref.telemetry = ref.telemetry.iloc[1:-1].copy()
+    other.telemetry = other.telemetry.iloc[2:-2].copy()
+    other.telemetry["X"] += 2
+    a, b = _observed_trajectory(ref, 0, 1), _observed_trajectory(other, 0, 1)
+    original = np.column_stack([b["x"], b["y"]])[30].copy()
+    tangent = np.array([a["x"][1]-a["x"][0], a["y"][1]-a["y"][0]])
+    tangent /= np.linalg.norm(tangent)
+    end_tangent = np.array([a["x"][-1]-a["x"][-2], a["y"][-1]-a["y"][-2]])
+    end_tangent /= np.linalg.norm(end_tangent)
+    forward = tangent + end_tangent
+    forward /= np.linalg.norm(forward)
+    gate = _align_lap_gates((a, b), 1)
+    assert gate is not None
+    for line in (a, b):
+        xy = np.column_stack([line["x"], line["y"]])
+        assert abs((xy[0] - gate) @ forward) < 1e-6
+        assert abs((xy[-1] - gate) @ forward) < 1e-6
+        assert line["time"][0] == 0
+        assert line["time"][-1] == line["motion_time"][-1]
+    assert np.min(np.linalg.norm(np.column_stack([b["x"], b["y"]]) - original, axis=1)) < 1e-9
+    assert np.linalg.norm([a["x"][0] - b["x"][0], a["y"][0] - b["y"][0]]) > 1
+
+
+def test_evolution_focus_retains_slow_laps_and_full_range_restores_them():
+    laps = pd.DataFrame({"Driver": ["HAD"] * 30, "LapTime": [84 + i / 30 for i in range(29)] + [89.5],
+                         "Minute": range(30), "Deleted": False})
+    focused = charts.quali_evolution_chart(laps, {"HAD": "#2288ff"}, ["HAD"])
+    full = charts.quali_evolution_chart(laps, {"HAD": "#2288ff"}, ["HAD"], full_range=True)
+    assert sum(len(t.x) for t in focused.data) == 30
+    assert sum(len(t.x) for t in full.data) == 30
+    assert focused.layout.yaxis.range[0] < 87
+    assert full.layout.yaxis.range[0] > 89.5
+    assert focused.layout.legend.y > 1 and focused.layout.margin.t >= 75
+
+
+def test_sector_subset_uses_session_fastest_as_baseline():
+    ideal = pd.DataFrame({"Driver": ["HAD", "PER"], "S1": [20, 19], "S2": [30, 31], "S3": [25, 26]})
+    fig = charts.sector_gaps_chart(ideal, ["HAD"])
+    assert list(fig.data[0].z[0]) == [1, 0, 0]

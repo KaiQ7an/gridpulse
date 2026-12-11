@@ -427,7 +427,7 @@ def sector_gaps_chart(ideal: pd.DataFrame, order: list[str], dark: bool = True) 
     Opaque colours for the page's theme, so plotly can pick readable text for each cell.
     """
     rows = ideal.set_index("Driver").reindex([d for d in order if d in set(ideal["Driver"])])
-    gaps = rows[["S1", "S2", "S3"]] - rows[["S1", "S2", "S3"]].min()
+    gaps = rows[["S1", "S2", "S3"]] - ideal[["S1", "S2", "S3"]].min()
     text = gaps.map(lambda g: "fastest" if g == 0 else ("" if pd.isna(g) else f"+{g:.3f}"))
     fig = go.Figure(go.Heatmap(
         z=gaps.to_numpy(), x=["Sector 1", "Sector 2", "Sector 3"], y=gaps.index, text=text.to_numpy(),
@@ -437,14 +437,14 @@ def sector_gaps_chart(ideal: pd.DataFrame, order: list[str], dark: bool = True) 
         zmin=0, zmax=max(float(np.nanmax(gaps.to_numpy())) if gaps.size else 0.5, 0.3), showscale=False,
         hovertemplate="<b>%{y}</b> %{x}<br>%{text}<extra></extra>", xgap=3, ygap=3,
     ))
-    fig.update_layout(height=max(260, 26 * len(gaps) + 60), margin=dict(l=10, r=10, t=10, b=10))
+    fig.update_layout(height=max(260, 32 * len(gaps) + 80), margin=dict(l=10, r=10, t=10, b=10))
     plotstyle.apply(fig)
     fig.update_yaxes(autorange="reversed", showgrid=False)
     fig.update_xaxes(side="top", showgrid=False)
     return fig
 
 
-def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight: list[str]) -> go.Figure:
+def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight: list[str], *, full_range: bool = False) -> go.Figure:
     """Every valid push lap through the session; the highlighted drivers in team colours."""
     valid = laps[~laps["Deleted"]].dropna(subset=["LapTime", "Minute"])
     valid = valid[valid["LapTime"] < 1.07 * valid["LapTime"].min()] if not valid.empty else valid
@@ -465,14 +465,16 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
                                  line=dict(color=color, width=1, dash="dot"),
                                  marker=dict(size=9, color=color, symbol=symbol),
                                  hovertemplate=f"{driver} %{{y:.3f}} s<extra></extra>"))
-    fig.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10),
-                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig.update_layout(height=380, margin=dict(l=10, r=10, t=75, b=45),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0, entrywidth=100))
     plotstyle.apply(fig)
     fig.update_xaxes(title="Minutes into the session")
     if not valid.empty:
-        lo, hi = valid["LapTime"].min(), valid["LapTime"].max()
+        lo = float(valid["LapTime"].min())
+        hi = float(valid["LapTime"].max() if full_range or len(valid) < 20 else valid["LapTime"].quantile(0.9))
+        hi = max(lo + 1.0, hi)
         ticks = np.arange(np.floor(lo * 2) / 2, hi + 0.5, 0.5 if hi - lo < 4 else 1.0)
-        fig.update_yaxes(title=None, autorange="reversed", tickvals=ticks, ticktext=[_minutes(t, 1) for t in ticks])
+        fig.update_yaxes(title=None, range=[hi + 0.15, lo - 0.15], tickvals=ticks, ticktext=[_minutes(t, 1) for t in ticks])
     return fig
 
 
@@ -511,8 +513,8 @@ def quali_progression_chart(results: pd.DataFrame, colors: dict[str, str], highl
             fig.add_annotation(x=1, xref="paper", y=float(cut), text=f"{part} cut {_minutes(float(cut))}",
                                showarrow=False, xanchor="right", yanchor="bottom",
                                font=dict(size=10, color="#A855F7"))
-    fig.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="closest",
-                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    fig.update_layout(height=380, margin=dict(l=10, r=10, t=75, b=45), hovermode="closest",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.08, x=0, entrywidth=100))
     plotstyle.apply(fig)
     fig.update_xaxes(title=None, type="category", categoryorder="array", categoryarray=list(parts))
     if all_times:

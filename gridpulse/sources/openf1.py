@@ -800,6 +800,7 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
         "X": tel["x"].astype(float).to_numpy(),
         "Y": tel["y"].astype(float).to_numpy(),
         "PositionOffsetS": (tel["t"] - tel["position_time"]).dt.total_seconds().abs().to_numpy(),
+        "PositionTime": pd.to_timedelta((tel["position_time"] - t0).dt.total_seconds().to_numpy(), unit="s"),
     }
     if "z" in tel:
         frame["Z"] = tel["z"].astype(float).to_numpy()

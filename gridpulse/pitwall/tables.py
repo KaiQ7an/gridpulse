@@ -144,10 +144,12 @@ def quali_table(results, ideal, colors: dict[str, str], names=None) -> None:
         pos = "" if pd.isna(r.Position) else int(r.Position)
         rows.append(
             f'<div class="pl-q{" out" if r.Out else ""}"><span class="pos">{pos}</span>'
-            f'<span>{driver_dot(colors.get(r.Driver, "#999"))}<b>{html.escape(names.get(r.Driver, str(r.Driver)))}</b></span>'
+            f'<span title="{html.escape(names.get(r.Driver, str(r.Driver)), quote=True)}">{driver_dot(colors.get(r.Driver, "#999"))}'
+            f'<b class="name-full">{html.escape(names.get(r.Driver, str(r.Driver)))}</b>'
+            f'<b class="name-code">{html.escape(str(r.Driver))}</b></span>'
             + "".join(cells) + f'<span class="num">{gap}</span><span class="num ideal">{ideal_html}</span></div>'
         )
-    st.html(f'<div class="pl-qwrap">{head}{"".join(rows)}</div>')
+    st.html(f'<div class="pl-qwrap"><div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>')
 
 
 def team_drivers(drivers, battles, color: str, *, year: int | None = None) -> None:

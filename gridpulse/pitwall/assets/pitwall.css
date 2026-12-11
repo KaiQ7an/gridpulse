@@ -193,28 +193,34 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .pl-focus-card .f-rejoin b { color: inherit; }
 
 /* Qualifying classification: Q1/Q2/Q3 times with the knockout lines between the groups */
-.pl-qwrap { container-type: inline-size; overflow-x: auto; max-width: 100%; }
-.pl-q { display: grid; grid-template-columns: 28px minmax(118px, 1.5fr) repeat(3, minmax(54px, 0.9fr)) 54px minmax(92px, 1.1fr); gap: 6px;
-  min-width: 540px; align-items: center; padding: 7px 6px; border-bottom: 1px solid rgba(128,128,128,0.14); font-size: 0.88rem;
+.pl-qwrap { container-type: inline-size; overflow-x: auto; max-width: 100%; scrollbar-gutter: stable; }
+.pl-q { display: grid; grid-template-columns: 24px minmax(72px, 1fr) repeat(3, 64px) 56px 84px; gap: 5px;
+  min-width: 470px; min-height: 32px; align-items: center; padding: 5px 4px;
+  border-bottom: 1px solid rgba(128,128,128,0.14); font-size: 0.8rem; line-height: 1.25;
   font-variant-numeric: tabular-nums; }
-.pl-q > span:nth-child(2) { display: flex; align-items: center; min-width: 0; overflow: hidden; }
-.pl-q > span:nth-child(2) b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pl-q > span { white-space: nowrap; }
+.pl-q > span:nth-child(2) { display: flex; align-items: center; min-width: 0; }
+.pl-q > span:nth-child(2) b { white-space: nowrap; }
 .pl-q > span:nth-child(2) .pl-dot { flex-shrink: 0; }
-.pl-q.head { font-size: 0.64rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0.55;
+.pl-q .name-code { display: none; }
+.pl-q.head { font-size: 0.6rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.7;
   border-bottom: 1px solid rgba(128,128,128,0.3); padding-top: 0; }
 .pl-q .num { text-align: right; }
-.pl-q .pos { opacity: 0.6; text-align: right; }
+.pl-q .pos { opacity: 0.65; text-align: right; }
 .pl-q .best { color: #A855F7; font-weight: 700; }
-.pl-q .muted { opacity: 0.4; }
-.pl-q.out { opacity: 0.72; }
-.pl-q .left { font-size: 0.76rem; opacity: 0.6; margin-left: 4px; }
-.pl-qcut { display: flex; align-items: center; gap: 8px; margin: 2px 0; font-size: 0.62rem; font-weight: 800;
+.pl-q .muted { opacity: 0.5; }
+.pl-q.out { opacity: 0.8; }
+.pl-q .left { display: block; font-size: 0.69rem; color: var(--gp-muted); margin: 1px 0 0; }
+.pl-qcut { display: flex; align-items: center; gap: 8px; margin: 4px 0; font-size: 0.62rem; font-weight: 800;
   letter-spacing: 0.12em; text-transform: uppercase; color: #E10600; }
 .pl-qcut::after { content: ""; flex: 1; border-top: 1.5px dashed rgba(225,6,0,0.6); }
-@container (max-width: 380px) {
-  .pl-q { grid-template-columns: 24px minmax(100px, 1.4fr) repeat(3, minmax(50px, 1fr)) 50px; gap: 5px; font-size: 0.8rem; min-width: 0; }
-  .pl-q .ideal { display: none; }
+.pl-qscroll { display: none; font-size: 0.75rem; color: var(--gp-muted); padding: 5px 0; }
+@container (max-width: 650px) {
+  .pl-q .name-full { display: none; }
+  .pl-q .name-code { display: inline; }
 }
+@container (max-width: 475px) { .pl-qscroll { display: block; } }
+.st-key-card-evolution .pl-note, .st-key-card-progression .pl-note { min-height: 3.6em; }
 
 /* Team page: one card per driver */
 .pl-drv { padding: 12px 2px 14px; border-bottom: 1px solid rgba(128,128,128,0.14); }

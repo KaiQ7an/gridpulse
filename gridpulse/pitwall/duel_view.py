@@ -38,6 +38,4 @@ def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "due
                      f"{data.other.driver}-L{data.other.lap_number}.gif")
             st.download_button("Download .gif video", gif_bytes, file_name=fname, mime="image/gif",
                                icon=":material/download:", on_click="ignore", key=f"{key_prefix}_dl_gif")
-    ui.note("3D corridor is reconstructed around the GPS reference path; virtual cars run on each lap's elapsed "
-            "clock with live speed, throttle, brake and gear telemetry (missing channels stay blank, never fabricated). "
-            "Use Play/Pause, speed (0.5×–4×), Overlays toggle or scrub any corner.")
+    ui.note("Play/Pause, 0.5×–4× speed, camera views and the timeline control the same lap replay.")
