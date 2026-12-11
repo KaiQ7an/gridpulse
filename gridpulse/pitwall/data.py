@@ -93,13 +93,20 @@ class RaceData:
 def completed_races(year: int) -> pd.DataFrame:
     """Rounds of `year` whose race has already finished, latest last (the saved ones when offline or
     when the schedule can't be fetched)."""
+    saved = snapshots.races(year)
     if snapshots.offline():
-        return snapshots.races(year)
+        return saved
+    # A completed season whose full calendar is already saved on disk needs no schedule network call.
+    from gridpulse.season.data import COMPLETED_CALENDARS
+
+    calendar = COMPLETED_CALENDARS.get(year)
+    if calendar is not None and len(saved) >= calendar[0]:
+        return saved
     enable_cache()
     try:
         schedule = fastf1.get_event_schedule(year, include_testing=False)
     except Exception:  # no network, or the schedule API is down: offer what's saved
-        return snapshots.races(year)
+        return saved
     race_start = pd.to_datetime(schedule["Session5DateUtc"], utc=True)
     done = schedule[race_start + pd.Timedelta(hours=3) < pd.Timestamp.now(tz="UTC")]
     return done[["RoundNumber", "EventName", "Location", "EventDate", "EventFormat"]].reset_index(drop=True)

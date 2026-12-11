@@ -125,15 +125,34 @@ def test_team_results_chart_uses_distinct_colors_and_breaks_across_dnfs():
 
 def test_team_points_by_round_chart_stacks_gp_and_sprint_points():
     from gridpulse.pitwall import charts
+    from gridpulse.season.data import driver_season, sprint_standings
 
     s = season_with([row(1, "ANT", "Mercedes", 1), row(1, "ANT", "Mercedes", 2, kind="S"),
-                     row(1, "RUS", "Mercedes", 3), row(2, "ANT", "Mercedes", 4),
-                     row(2, "RUS", "Mercedes", 2)], rounds=2)
+                     row(1, "RUS", "Mercedes", 3), row(1, "RUS", "Mercedes", 1, kind="S"),
+                     row(2, "ANT", "Mercedes", 4), row(2, "RUS", "Mercedes", 2)], rounds=2)
     fig = charts.team_points_by_round_chart(s.results, s.rounds, ["ANT", "RUS"], "#00D7B6")
     assert fig.layout.barmode == "stack"
     assert len(fig.data) == 2
     assert list(fig.data[0].y) == [32.0, 12.0]
-    assert list(fig.data[1].y) == [15.0, 18.0]
+    assert list(fig.data[1].y) == [23.0, 18.0]
+    hover0 = fig.data[0].customdata[0]
+    assert "RR1" not in hover0 and "R1 " in hover0
+    assert "32 pts (GP 25 (P1) + Sprint 7 (P2))" in hover0
+    assert any(a.text == "S" for a in fig.layout.annotations)
+
+    drv_rows = driver_season(s, "ANT")
+    assert list(drv_rows["GpPoints"]) == [25.0, 12.0]
+    assert list(drv_rows["SprintPoints"]) == [7.0, 0.0]
+    dfig = charts.driver_points_by_round_chart(drv_rows, "#00D7B6", team="Mercedes")
+    assert len(dfig.data) == 2
+    assert dfig.data[0].name == "Grand Prix" and dfig.data[1].name == "Sprint"
+    assert list(dfig.data[0].y) == [25.0, 12.0]
+    assert list(dfig.data[1].y) == [7.0, 0.0]
+
+    sp = sprint_standings(s)
+    assert list(sp["Driver"]) == ["RUS", "ANT"]
+    assert list(sp["Points"]) == [8.0, 7.0]
+    assert list(sp["Wins"]) == [1, 0]
 
 
 def test_teammate_companion_colors_stay_in_team_family_and_avoid_rival_orange():
@@ -147,3 +166,16 @@ def test_teammate_companion_colors_stay_in_team_family_and_avoid_rival_orange():
     assert rb_alt != "#4781D7" and rb_alt != "#F97316"
     assert fer_alt != "#ED1131" and fer_alt != "#2563EB"
     assert generic_alt != "#00D7B6" and generic_alt != "#F97316"
+
+
+def test_season_quadrant_counts_actual_starts_and_shared_stage_times_across_transfers():
+    from gridpulse.engineering import saturday_sunday
+
+    results, quali = [], []
+    for rnd, (team, mate, gap) in enumerate([("A", "B", .1), ("C", "D", .3), ("C", "D", .5)], 1):
+        results.extend([row(rnd, "REF", team, 3, classified=rnd != 2, grid=5), row(rnd, mate, team, 2)])
+        quali.extend([[rnd, "REF", team, 2, 81, 80+gap, 79], [rnd, mate, team, 3, 82, 80, None]])
+    results.append({**row(4, "REF", "C", 20, classified=False), "Status": "Did not start"})
+    ref = saturday_sunday(season_with(results, quali)).set_index("Driver").loc["REF"]
+    assert ref.Team == "C" and ref.Races == 3 and ref.Gained == 2
+    assert ref.FinishRate == pytest.approx(2/3) and ref.QualiGap == pytest.approx(.3)

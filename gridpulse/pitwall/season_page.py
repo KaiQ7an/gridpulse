@@ -5,6 +5,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from gridpulse import engineering
 from gridpulse.pitwall import charts, tables, ui
 from gridpulse.pitwall.navigation import select_season
 from gridpulse.pitwall.teams_page import cached_season
@@ -15,6 +16,7 @@ from gridpulse.season.data import (
     pole_sitters,
     round_winners,
     seasons_saved,
+    sprint_standings,
     standings,
 )
 from gridpulse.style import teammate_color
@@ -53,9 +55,26 @@ def render() -> None:
 
     left, right = st.columns([5, 7], gap="large")
     with left, st.container(border=True, key="card-season-drivers"):
-        ui.label("Drivers' championship")
-        ui.note("Points from every Grand Prix and sprint. Each driver opens their season.")
-        tables.standings_table(drivers, season.colors, year)
+        sprints_table = sprint_standings(season)
+        if not sprints_table.empty:
+            with st.container(horizontal=True, vertical_alignment="center"):
+                ui.label("Drivers' championship")
+                std_mode = st.segmented_control("Points", ["All", "Grand Prix", "Sprint"],
+                                                key="season_standings_mode", default="All",
+                                                required=True, label_visibility="collapsed")
+        else:
+            ui.label("Drivers' championship")
+            std_mode = "All"
+        if std_mode == "Sprint":
+            ui.note("Sprint races only: Sprint wins and Sprint points across the season's Sprint weekends.")
+            tables.standings_table(sprints_table, season.colors, year, show_sprint_split=False)
+        elif std_mode == "Grand Prix":
+            gp_only = drivers.assign(Points=drivers["GpPoints"]).sort_values(["Points", "Wins"], ascending=False, kind="stable")
+            ui.note("Grand Prix races only (excluding Sprint points). Each driver opens their season.")
+            tables.standings_table(gp_only, season.colors, year, show_sprint_split=False)
+        else:
+            ui.note("Points from every Grand Prix and sprint (+S marks Sprint contribution). Each driver opens their season.")
+            tables.standings_table(drivers, season.colors, year)
     with right, st.container(border=True, key="card-season-progress"):
         ui.label("Points through the season")
         ui.note(f"The current top {TOP_LINES}, followed through every round; teammates use a lighter companion tone.")
@@ -92,6 +111,15 @@ def render() -> None:
         tables.results_matrix(season.results, drivers, season.rounds, pole_sitters(season).to_dict(), fastest,
                           season.colors, year)
 
+    sat_sun = engineering.saturday_sunday(season)
+    if len(sat_sun) >= 4:
+        with st.container(border=True, key="card-season-quadrant"):
+            ui.label("Engineer diagnostic · Saturday vs Sunday pace quadrant")
+            ui.note("Horizontal axis: median qualifying gap against teammate (left = quicker on Saturday). "
+                    "Vertical axis: average places gained from Grid to Finish in classified Grands Prix.")
+            st.plotly_chart(charts.saturday_sunday_quadrant_chart(sat_sun, season.colors),
+                            width="stretch", key="chart_sat_sun_quadrant", config={"displayModeBar": False})
+
     with st.container(border=True, key="card-season-winners"):
         ui.label("Round by round")
         tables.round_winners_table(winners, season.results, season.colors, year)
@@ -122,15 +150,24 @@ def strip(season, drivers: pd.DataFrame, winners: pd.DataFrame, progress: pd.Dat
     most_wins = drivers.sort_values("Wins", ascending=False, kind="stable").iloc[0]
     most_poles = drivers.sort_values("Poles", ascending=False, kind="stable").iloc[0]
     sprints = int(season.results.loc[season.results["Kind"] == "S", "Round"].nunique())
-    ui.strip([
+    sp_table = sprint_standings(season) if sprints else pd.DataFrame()
+    items = [
         ui.stat("Grands Prix", str(len(winners)), small=f"+ {sprints} sprints" if sprints else ""),
         ui.stat("Different winners", str(winners["Winner"].nunique())),
         ui.stat("Different pole sitters", str(winners["Pole"].nunique())),
         ui.stat("Most wins", most_wins["Driver"], small=str(most_wins["Wins"])),
         ui.stat("Most poles", most_poles["Driver"], small=str(most_poles["Poles"])),
+    ]
+    if not sp_table.empty:
+        sp_top = sp_table.iloc[0]
+        sp_w = int(sp_top["Wins"])
+        sp_detail = f"{sp_top['Points']:g} pts" + (f" · {sp_w} win{'' if sp_w == 1 else 's'}" if sp_w else "")
+        items.append(ui.stat("Sprint leader", str(sp_top["Driver"]), small=sp_detail))
+    items.append(
         ui.stat("Lead changes", str(int((leaders != leaders.shift()).sum() - 1)),
-                tip="Times the championship lead changed hands after a round"),
-    ])
+                tip="Times the championship lead changed hands after a round")
+    )
+    ui.strip(items)
 
 
 def lead_spells(leaders: pd.Series, drivers: pd.DataFrame, rounds: pd.DataFrame) -> list[tuple[str, str, str]]:

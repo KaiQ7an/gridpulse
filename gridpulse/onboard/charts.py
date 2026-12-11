@@ -302,3 +302,81 @@ def corner_gains(corners: pd.DataFrame, ref: str, other: str, *,
     fig.update_xaxes(range=[-lim, lim], title="Time gained through the corner (s)")
     fig.update_yaxes(showgrid=False)
     return fig
+
+
+def delta_breakdown_chart(breakdown: pd.DataFrame, ref: str, other: str, *,
+                          ref_color: str = FALLBACK_TEAM_COLOR,
+                          other_color: str = FALLBACK_TEAM_COLOR) -> go.Figure:
+    """4-phase lap-time delta attribution: Braking, Mid-corner, Traction, Full throttle."""
+    b = breakdown.iloc[::-1]
+    colors = [ref_color if g >= 0 else other_color for g in b["Gain"]]
+    fig = go.Figure(
+        go.Bar(
+            x=b["Gain"], y=b["Phase"], orientation="h",
+            marker=dict(color=colors), width=0.56,
+            text=[f"{g:+.3f} s" for g in b["Gain"]],
+            textposition="outside", textfont=dict(size=10.5), cliponaxis=False,
+            customdata=np.column_stack([b["Metres"], b["Share"] * 100.0]),
+            hovertemplate="<b>%{y}</b><br>Gain: %{x:+.3f} s<br>Track share: %{customdata[0]:.0f} m (%{customdata[1]:.0f}%)<extra></extra>",
+            showlegend=False,
+        )
+    )
+    lim = max(0.06, float(b["Gain"].abs().max()) * 1.35) if len(b) else 0.1
+    fig.add_vline(x=0, line=dict(color="rgba(128,128,128,0.5)", width=1))
+    ref_short, other_short = _short_label(ref), _short_label(other)
+    for text, x, col, anchor in ((f"{ref_short} quicker →", lim, ref_color, "right"),
+                                 (f"← {other_short} quicker", -lim, other_color, "left")):
+        fig.add_annotation(x=x, y=1.04, yref="paper", text=text, showarrow=False,
+                           xanchor=anchor, yanchor="bottom", font=dict(size=10, color=col))
+    fig.update_layout(height=250, margin=dict(l=10, r=24, t=34, b=10), bargap=0.3)
+    plotstyle.apply(fig)
+    fig.update_xaxes(range=[-lim, lim], title="Time gained (s)")
+    fig.update_yaxes(showgrid=False)
+    return fig
+
+
+def longitudinal_g_figure(traces: list[pd.DataFrame], data: OnboardData) -> go.Figure:
+    """Speed-derived interval acceleration on each driver's own elapsed clock."""
+    fig = go.Figure()
+    ref_col, oth_col = data.colors
+    d1, d2 = data.dashes
+    fig.add_hline(y=0, line=dict(color="rgba(150,150,150,0.38)", width=1))
+    for trace, label, stroke, dash in zip(traces, data.labels, (ref_col, oth_col), (d1, d2)):
+        fig.add_trace(go.Scatter(
+            x=trace.Time, y=trace.G, mode="lines", name=label, connectgaps=False,
+            line=dict(color=stroke, width=1.9, dash=dash),
+            hovertemplate="%{y:+.2f} g<extra>" + label + "</extra>",
+        ))
+    fig.update_layout(height=275, margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0))
+    plotstyle.apply(fig)
+    fig.update_xaxes(title="Elapsed lap time (s)")
+    fig.update_yaxes(title="Longitudinal g")
+    return fig
+
+
+def gear_usage_chart(ref_gears: pd.DataFrame, other_gears: pd.DataFrame, ref: str, other: str, *,
+                     ref_color: str = FALLBACK_TEAM_COLOR,
+                     other_color: str = FALLBACK_TEAM_COLOR) -> go.Figure:
+    """Grouped bar chart of seconds spent in each gear across the lap."""
+    gears = sorted(set(ref_gears["Gear"].tolist()) | set(other_gears["Gear"].tolist())) or list(range(1, 9))
+    r_map = dict(zip(ref_gears["Gear"], ref_gears["Seconds"]))
+    o_map = dict(zip(other_gears["Gear"], other_gears["Seconds"]))
+    x_lbl = [f"G{g}" for g in gears]
+    fig = go.Figure()
+    fig.add_trace(go.Bar(
+        x=x_lbl, y=[float(r_map.get(g, np.nan)) for g in gears], name=ref,
+        marker=dict(color=ref_color),
+        hovertemplate=f"<b>{ref}</b> · %{{x}}<br>%{{y:.2f}} s<extra></extra>",
+    ))
+    fig.add_trace(go.Bar(
+        x=x_lbl, y=[float(o_map.get(g, np.nan)) for g in gears], name=other,
+        marker=dict(color=other_color),
+        hovertemplate=f"<b>{other}</b> · %{{x}}<br>%{{y:.2f}} s<extra></extra>",
+    ))
+    fig.update_layout(barmode="group", height=250, margin=dict(l=10, r=10, t=30, b=10),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0))
+    plotstyle.apply(fig)
+    fig.update_xaxes(title=None)
+    fig.update_yaxes(title="Seconds in gear", rangemode="tozero")
+    return fig

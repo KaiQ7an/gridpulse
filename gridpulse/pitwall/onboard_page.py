@@ -5,8 +5,17 @@ import html
 import pandas as pd
 import streamlit as st
 
+from gridpulse import engineering
 from gridpulse.drivers.profiles import profile as driver_profile
-from gridpulse.onboard.charts import corner_gains, raw_telemetry_figure, telemetry_figure, track_map
+from gridpulse.onboard.charts import (
+    corner_gains,
+    delta_breakdown_chart,
+    gear_usage_chart,
+    longitudinal_g_figure,
+    raw_telemetry_figure,
+    telemetry_figure,
+    track_map,
+)
 from gridpulse.onboard.compare import align, corner_speeds, minisectors, sector_distances, summarise
 from gridpulse.onboard.data import (
     SESSION_NAMES,
@@ -14,11 +23,12 @@ from gridpulse.onboard.data import (
     load_weekend,
     teammate_of,
 )
+from gridpulse.onboard.duel import sector_benchmarks_from_laps
 from gridpulse.onboard.energy import driving_phases
 from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall import charts, driver_picker, duel_view, energy_view, event_names, explain, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import integer, replay_params, select_season, url
+from gridpulse.pitwall.navigation import integer, replay_params, select_season
 from gridpulse.pitwall.timing import format_lap_time
 from gridpulse.session import TimingUnavailable
 
@@ -35,7 +45,7 @@ def cached_weekend(year: int, round_number: int, kind: str, validity_version: in
 
 @st.cache_data(show_spinner=False, max_entries=16)
 def cached_compare(_weekend, key: tuple, ref: str, other: str, ref_lap: int | None = None,
-                   other_lap: int | None = None, validity_version: int = 3) -> OnboardData:
+                   other_lap: int | None = None, validity_version: int = 4) -> OnboardData:
     return _weekend.compare(ref, other, ref_lap, other_lap)
 
 
@@ -160,13 +170,14 @@ def comparison_actions(data: OnboardData, year: int, round_number: int, kind: st
             st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps,
                       icon=":material/swap_horiz:")
         if kind in ("Q", "SQ"):
-            st.link_button("Qualifying board", url("qualifying", year=year, round=round_number,
-                                                   session=kind, drivers=f"{data.ref.driver},{data.other.driver}"),
-                           icon=":material/format_list_numbered:")
+            ui.nav_link("qualifying", "Qualifying board",
+                        params={"year": year, "round": round_number, "session": kind,
+                                "drivers": f"{data.ref.driver},{data.other.driver}"},
+                        icon=":material/format_list_numbered:")
         elif kind in ("R", "S"):
-            st.link_button("Race replay", url("replay", **replay_params(year, round_number, kind,
-                                                                        focus=[data.ref.driver, data.other.driver])),
-                           icon=":material/flag:")
+            ui.nav_link("replay", "Race replay",
+                        params=replay_params(year, round_number, kind, focus=[data.ref.driver, data.other.driver]),
+                        icon=":material/flag:")
         st.download_button("Download raw telemetry", telemetry_export(data), mime="text/csv",
                            file_name=f"gridpulse-{year}-r{round_number}-{kind}-"
                                      f"{data.ref.driver}-L{data.ref.lap_number}-"
@@ -230,6 +241,31 @@ def _sector_summary(data: OnboardData, a: str, b: str, *, corners: pd.DataFrame 
             ui.strip(sector_stats)
 
 
+def _powertrain_traces(data, a, b):
+    traces, gears = [], []
+    for lap in (data.ref, data.other):
+        tel = lap.telemetry
+        traces.append(engineering.acceleration_trace(tel.Time, tel.Speed) if {"Time", "Speed"} <= set(tel)
+                      else pd.DataFrame(columns=["Time", "G"]))
+        gears.append(engineering.gear_usage(tel))
+    ui.label("Longitudinal acceleration")
+    ui.note("Average change in measured speed between samples, in g. Intervals over one second are omitted.")
+    if any(trace.G.notna().any() for trace in traces):
+        st.plotly_chart(longitudinal_g_figure(traces, data), width="stretch", key="ob_long_g")
+    else:
+        st.caption("Insufficient speed samples.")
+    ui.label("Time in gear")
+    mode = st.segmented_control("Throttle filter", ["All inputs", "Full throttle"], default="All inputs",
+                                required=True, key="ob_gear_filter")
+    if mode == "Full throttle":
+        gears = [g[["Gear", "FullThrottle"]].rename(columns={"FullThrottle": "Seconds"}) for g in gears]
+    if any(g.Seconds.notna().any() for g in gears):
+        st.plotly_chart(gear_usage_chart(*gears, a, b, ref_color=data.colors[0], other_color=data.colors[1]),
+                        width="stretch", key="ob_gear_usage")
+    else:
+        st.caption("No measured intervals for this selection.")
+
+
 def render() -> None:
     ui.sidebar_brand("Onboard, compare two laps")
     ss = st.session_state
@@ -250,7 +286,11 @@ def render() -> None:
     if races.empty:
         st.info(f"No {year} races have finished yet. Pick an earlier season.")
         st.stop()
-    labels = [f"R{r.RoundNumber} · {event_names.title(year, r.EventName, getattr(r, 'Location', ''))}" for r in races.itertuples()]
+    labels = [
+        f"R{r.RoundNumber} · {event_names.title(year, r.EventName, getattr(r, 'Location', ''))}"
+        + (" · Sprint" if "sprint" in str(getattr(r, "EventFormat", "")).lower() else "")
+        for r in races.itertuples()
+    ]
     requested_round = integer(params.get("round")) if incoming else None
     if requested_round is None and "ob_event" not in ss and ss.get("selected_race", (None,))[0] == year:
         requested_round = ss.selected_race[1]
@@ -361,6 +401,19 @@ def render() -> None:
         f'<span style="color:{other_color}">{html.escape(b)}</span>',
     )
     comparison_overview(data, (a, b))
+    is_wet_laps = bool(
+        any(str(getattr(lap, "compound", "")).upper() in ("INTERMEDIATE", "WET") for lap in (data.ref, data.other))
+        or (hasattr(weekend, "is_wet") and weekend.is_wet(data))
+    )
+    sec_bench = sector_benchmarks_from_laps(
+        weekend.session_laps_df() if hasattr(weekend, "session_laps_df") else None,
+        data.ref.driver,
+        data.other.driver,
+    )
+    if is_wet_laps:
+        sm_clause = "Straight Mode (SM) disabled under wet conditions; " if year >= 2026 else ""
+        st.html(f'<div class="pl-wet-banner"><span class="pl-wet-pill">🌧 Wet Conditions</span>'
+                f'<span>{sm_clause}wet track reflections, rain streaks &amp; tyre spray enabled in 3D Ghost-Car Replay.</span></div>')
     _driving_profile_strip(data, (a, b))
     issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
               for issue in comparison_issues(lap.telemetry)]
@@ -369,11 +422,11 @@ def render() -> None:
         show_energy = comparison_actions(data, year, round_number, kind)
         st.warning("Telemetry has gaps or uncertain positions. Showing official sectors and available controls "
                    "by elapsed lap time; GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
-        tab_labels = ["Telemetry · elapsed time"]
+        tab_labels = ["Telemetry · elapsed time", "Engineer Analysis"]
         if year == 2026:
             tab_labels.append("2026 Energy & Driving Phases")
         tab_labels.append("3D Ghost-Car Replay")
-        tabs = st.tabs(tab_labels)
+        tabs = st.tabs(tab_labels, on_change="rerun")
         with tabs[0], st.container(border=True, key="card-telemetry"):
             ui.label("Telemetry · elapsed lap time")
             ui.note("Plotted against each lap's own elapsed clock; sampling gaps over 1 s stay broken.")
@@ -382,14 +435,19 @@ def render() -> None:
             with st.expander("Data quality details"):
                 for issue in issues:
                     st.caption(issue)
-        idx = 1
+        with tabs[1]:
+            _powertrain_traces(data, a, b)
+        idx = 2
         if year == 2026:
             with tabs[idx]:
                 energy_view.render(data, (a, b), expanded=True)
             idx += 1
         with tabs[idx], st.container(border=True, key="card-ob-duel"):
-            ui.label("Virtual track duel · Ghost-car replay")
-            duel_view.render(data, (a, b), key_prefix="ob_duel")
+            if tabs[idx].open is False:
+                ui.note("Select this tab to load the 3D Ghost-Car Replay.")
+            else:
+                ui.label("Virtual track duel · Ghost-car replay")
+                duel_view.render(data, (a, b), key_prefix="ob_duel", wet=is_wet_laps, sector_benchmarks=sec_bench)
         return
 
     aligned = align(data.ref.telemetry, data.other.telemetry)
@@ -406,11 +464,11 @@ def render() -> None:
     if len(marks) == 2:
         ranges.update({f"Sector {n}": (bounds[n - 1] - 30, bounds[n] + 30) for n in (1, 2, 3)})
 
-    tab_labels = ["Telemetry & Controls", "Track Map & Corners"]
+    tab_labels = ["Telemetry & Controls", "Track Map & Corners", "Engineer Analysis"]
     if year == 2026:
         tab_labels.append("2026 Energy & Driving Phases")
     tab_labels.append("3D Ghost-Car Replay")
-    tabs = st.tabs(tab_labels)
+    tabs = st.tabs(tab_labels, on_change="rerun")
 
     with tabs[0], st.container(border=True, key="card-telemetry"):
         corner_ranges: dict[str, tuple[float, float]] = {}
@@ -475,12 +533,27 @@ def render() -> None:
             st.caption("Brake (m) = metres before apex where braking begins. Full throttle (+m) = metres after minimum speed to reach 98%+ throttle.")
             st.dataframe(table, hide_index=True, width="stretch")
 
-    idx = 2
+    with tabs[2]:
+        ui.label("Time gained by driving phase")
+        ui.note("Positive values favour the first driver. Phases describe measured controls and speed over the aligned distance.")
+        breakdown = engineering.delta_breakdown(aligned)
+        st.plotly_chart(delta_breakdown_chart(breakdown, a, b, ref_color=ref_color, other_color=other_color),
+                        width="stretch", key="ob_delta_phases", config={"displayModeBar": False})
+        _powertrain_traces(data, a, b)
+        cg = engineering.corner_min_gear(aligned, data.corners)
+        if not cg.empty:
+            ui.label("Lowest observed gear within 60 m of each apex")
+            st.dataframe(cg.rename(columns={"RefGear": a, "OtherGear": b}), hide_index=True)
+
+    idx = 3
     if year == 2026:
         with tabs[idx]:
             energy_view.render(data, (a, b), expanded=True)
         idx += 1
 
     with tabs[idx], st.container(border=True, key="card-ob-duel"):
-        ui.label("Virtual track duel · Ghost-car replay")
-        duel_view.render(data, (a, b), key_prefix="ob_duel")
+        if tabs[idx].open is False:
+            ui.note("Select this tab to load the 3D Ghost-Car Replay.")
+        else:
+            ui.label("Virtual track duel · Ghost-car replay")
+            duel_view.render(data, (a, b), key_prefix="ob_duel", wet=is_wet_laps, sector_benchmarks=sec_bench)

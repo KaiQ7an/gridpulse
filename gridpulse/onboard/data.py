@@ -45,6 +45,7 @@ class DriverLap:
     lap_number: int
     telemetry: pd.DataFrame
     team_color: str = FALLBACK_TEAM_COLOR
+    timing_segments: tuple = ()
 
 
 @dataclass
@@ -186,6 +187,35 @@ class FastF1Weekend:
                 self._openf1 = OpenF1Weekend(*self._where)
             return self._openf1.compare(ref, other)
 
+    def session_laps_df(self) -> pd.DataFrame | None:
+        return getattr(self.session, "laps", None)
+
+    def is_wet(self, data: OnboardData | None = None) -> bool:
+        if data is not None and any(str(lap.compound).upper() in ("INTERMEDIATE", "WET")
+                                    for lap in (data.ref, data.other)):
+            return True
+        wx = getattr(self.session, "weather_data", None)
+        if wx is None or wx.empty or "Rainfall" not in wx:
+            return False
+        rain = wx["Rainfall"].fillna(False).astype(bool)
+        if not rain.any():
+            return False
+        if data is not None and "Time" in wx and hasattr(self.session, "laps"):
+            laps = self.session.laps
+            windows = []
+            for dl in (data.ref, data.other):
+                hit = laps[(laps["Driver"] == dl.driver) & (laps["LapNumber"] == dl.lap_number)]
+                if not hit.empty and "Time" in hit and pd.notna(hit.iloc[0]["Time"]):
+                    end_t = hit.iloc[0]["Time"]
+                    windows.append((end_t - dl.lap_time - pd.Timedelta(minutes=2), end_t + pd.Timedelta(minutes=1)))
+            if windows:
+                mask = pd.Series(False, index=wx.index)
+                for t0, t1 in windows:
+                    mask = mask | ((wx["Time"] >= t0) & (wx["Time"] <= t1))
+                if mask.any():
+                    return bool(rain[mask].any())
+        return bool(rain.any())
+
 
 class OpenF1Weekend:
     """The same interface, fed from OpenF1 when F1's archive won't serve the session."""
@@ -255,6 +285,11 @@ class OpenF1Weekend:
                 self.session["session_key"], int(lap["driver_number"]), lap["date_start"], float(lap["lap_duration"])
             ),
             team_color=team_color(lap.get("team_colour")),
+            timing_segments=tuple(
+                tuple(int(v) if pd.notna(v) else None for v in values)
+                if isinstance(values, (tuple, list)) else ()
+                for values in (lap.get(f"segments_sector_{i}") for i in (1, 2, 3))
+            ),
         )
 
     def compare(self, ref: str, other: str, ref_lap: int | None = None,
@@ -268,6 +303,41 @@ class OpenF1Weekend:
         return OnboardData(name=self.name, session_name=self.session_name, ref=ref_lap, other=other_lap,
                            corners=corners.sort_values("Distance").reset_index(drop=True), rotation=rotation,
                            source=self.source)
+
+    def session_laps_df(self) -> pd.DataFrame | None:
+        return getattr(self, "laps", None)
+
+    def is_wet(self, data: OnboardData | None = None) -> bool:
+        if data is not None and any(str(lap.compound).upper() in ("INTERMEDIATE", "WET")
+                                    for lap in (data.ref, data.other)):
+            return True
+        try:
+            if not hasattr(self, "_weather"):
+                self._weather = pd.DataFrame(openf1.get("weather", session_key=self.session["session_key"]))
+            wx = self._weather
+        except Exception:
+            return False
+        if wx.empty or "rainfall" not in wx:
+            return False
+        rain = pd.to_numeric(wx["rainfall"], errors="coerce").fillna(0) > 0
+        if not rain.any():
+            return False
+        if data is not None and "date" in wx and hasattr(self, "laps") and "date_start" in self.laps:
+            wx_t = pd.to_datetime(wx["date"], utc=True, format="ISO8601", errors="coerce")
+            windows = []
+            for dl in (data.ref, data.other):
+                hit = self.laps[(self.laps["name_acronym"] == dl.driver) & (self.laps["lap_number"] == dl.lap_number)]
+                if not hit.empty and pd.notna(hit.iloc[0]["date_start"]):
+                    t0 = pd.to_datetime(hit.iloc[0]["date_start"], utc=True, format="ISO8601", errors="coerce")
+                    if pd.notna(t0):
+                        windows.append((t0 - pd.Timedelta(minutes=2), t0 + dl.lap_time + pd.Timedelta(minutes=1)))
+            if windows and wx_t.notna().any():
+                mask = pd.Series(False, index=wx.index)
+                for t0, t1 in windows:
+                    mask = mask | ((wx_t >= t0) & (wx_t <= t1))
+                if mask.any():
+                    return bool(rain[mask].any())
+        return bool(rain.any())
 
 
 def load_weekend(year: int, round_number: int, kind: str):

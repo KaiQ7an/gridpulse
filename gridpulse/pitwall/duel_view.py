@@ -14,9 +14,12 @@ def _cached_gif(cache_id: tuple, payload: dict) -> bytes:
     return render_duel_gif(payload)
 
 
-def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "duel", parts: tuple = (None, None)) -> None:
+def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "duel",
+           parts: tuple = (None, None), wet: bool = False, weather_note: str = "",
+           sector_benchmarks: dict | None = None) -> None:
     """Render the interactive 60fps track duel player and an on-demand GIF video download."""
-    duel = build_track_duel(data, display_names=labels)
+    duel = build_track_duel(data, display_names=labels, wet=wet, weather_note=weather_note,
+                            sector_benchmarks=sector_benchmarks)
     if duel is None:
         st.info("Synchronized GPS is unavailable. Showing timing and controls by elapsed lap time; "
                 "these traces do not imply track position or a spatial gap.")

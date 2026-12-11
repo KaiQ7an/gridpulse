@@ -5,9 +5,9 @@ import html
 import pandas as pd
 import streamlit as st
 
-from gridpulse import snapshots
+from gridpulse import engineering, snapshots
 from gridpulse.pitwall import charts, milestone_cards, tables, ui
-from gridpulse.pitwall.navigation import select_season, url
+from gridpulse.pitwall.navigation import select_season
 from gridpulse.season.data import (
     Season,
     drivers_of,
@@ -29,6 +29,22 @@ def cached_season(year: int) -> Season:
 @st.cache_resource(show_spinner=False, max_entries=3)
 def _cached_season(year: int, revision: tuple) -> Season:
     return load_season(year)
+
+
+def season_quadrant(season, drivers, key):
+    data = engineering.saturday_sunday(season)
+    if data.empty:
+        return
+    with st.expander("Qualifying vs race outcomes"):
+        ui.note("Qualifying gap to the weekend teammate versus places gained on classified finishes. Marker size shows classification rate.")
+        st.plotly_chart(charts.saturday_sunday_quadrant_chart(data, season.colors), width="stretch", key=key)
+        selection = data[data.Driver.isin(drivers)]
+        if not selection.empty:
+            st.dataframe(selection[["Driver", "QualiGap", "Gained", "FinishRate", "Races"]]
+                         .rename(columns={"QualiGap": "Qualifying gap (s)", "Gained": "Places gained",
+                                          "FinishRate": "Classified / starts", "Races": "GP starts"})
+                         .style.format({"Classified / starts": "{:.0%}", "Qualifying gap (s)": "{:+.3f}",
+                                        "Places gained": "{:+.2f}"}), hide_index=True)
 
 
 def render() -> None:
@@ -69,9 +85,12 @@ def render() -> None:
     info = facts(team, year)
 
     names = " · ".join(drivers["FullName"].head(3))
+    plate_meta = f"{info['power']} PU" if info and info.get("power") else f"{year} Constructor"
     ui.header(f"{year} season · constructors' P{rank}", team, f"{names}" + (f" · {info['power']} power" if info
                                                                          and info.get("power") else ""),
-              title_html=f'{ui.team_logo_badge(team, color, size=48)}<span>{html.escape(team)}</span>')
+              title_html=f'<span style="display:inline-block;width:10px;height:0.88em;background:{color};'
+                         f'border-radius:2px;margin-right:12px"></span><span>{html.escape(team)}</span>',
+              right_html=ui.team_logo_plate(team, color, meta=plate_meta))
     strip(season, team, row, drivers, table, rank)
 
     left, right = st.columns([5, 7], gap="large")
@@ -85,27 +104,28 @@ def render() -> None:
         if len(main) == 2 and not season.rounds.empty:
             latest_round = int(season.rounds["Round"].max())
             with st.container(horizontal=True, gap="small"):
-                st.link_button(
+                ui.nav_link(
+                    "onboard",
                     f"Quali onboard (R{latest_round})",
-                    url("onboard", year=year, round=latest_round, session="Q", drivers=f"{main[0]},{main[1]}"),
+                    params={"year": year, "round": latest_round, "session": "Q", "drivers": f"{main[0]},{main[1]}"},
                     icon=":material/speed:",
                 )
-                st.link_button(
+                ui.nav_link(
+                    "onboard",
                     f"Race onboard (R{latest_round})",
-                    url("onboard", year=year, round=latest_round, session="R", drivers=f"{main[0]},{main[1]}"),
+                    params={"year": year, "round": latest_round, "session": "R", "drivers": f"{main[0]},{main[1]}"},
                     icon=":material/flag:",
                 )
     with right, st.container(border=True, key="card-team-results"):
-        with st.container(horizontal=True, vertical_alignment="center"):
-            ui.label("Season form")
-            form_mode = st.segmented_control(
-                "View", ["Finish positions", "Points per round", "Cumulative vs rivals"],
-                key="team_results_mode", default="Finish positions",
-                required=True, label_visibility="collapsed",
-            )
+        ui.label("Season form")
+        form_mode = st.segmented_control(
+            "View", ["Finish positions", "Points per round", "Cumulative vs rivals"],
+            key="team_results_mode", default="Finish positions",
+            required=True, label_visibility="collapsed",
+        )
         driver_names = dict(zip(drivers["Driver"], drivers["FullName"]))
         if form_mode == "Points per round":
-            ui.note("Grand Prix and Sprint points scored each weekend, stacked by driver.")
+            ui.note("Grand Prix and Sprint points scored each weekend, stacked by driver. Gold 'S' marks Sprint weekends; hover for exact GP + Sprint breakdown.")
             st.plotly_chart(charts.readable(charts.team_points_by_round_chart(season.results, season.rounds, main, color, team=team), driver_names),
                             width="stretch", key="chart_team_points", config={"displayModeBar": False})
         elif form_mode == "Cumulative vs rivals":
@@ -119,7 +139,7 @@ def render() -> None:
             st.plotly_chart(charts.points_progress_chart(progress, lines, season.rounds),
                             width="stretch", key="chart_team_cumulative", config={"displayModeBar": False})
         else:
-            ui.note("Where each driver finished every Grand Prix; a cross for a retirement.")
+            ui.note("Vertical stems connect teammates each round (tinted by who finished ahead). Solid circle vs hollow diamond; gold ring for wins, 'S' for Sprint weekends.")
             st.plotly_chart(charts.readable(charts.team_results_chart(season.results, season.rounds, main, color, team=team), driver_names),
                             width="stretch", key="chart_team_results", config={"displayModeBar": False})
 
@@ -127,7 +147,7 @@ def render() -> None:
     with left, st.container(border=True, key="card-team-standings"):
         with st.container(horizontal=True, vertical_alignment="center"):
             ui.label("Constructors' championship")
-            st.link_button("Full standings", url("season", year=year), icon=":material/leaderboard:")
+            ui.nav_link("season", "Full standings", params={"year": year}, icon=":material/leaderboard:")
         ui.note("Points from every Grand Prix and sprint so far.")
         st.plotly_chart(charts.constructors_chart(table, season.colors, team), width="stretch",
                         key="chart_constructors", config={"displayModeBar": False})
@@ -151,9 +171,10 @@ def render() -> None:
             ui.note("Not enough stationary times for this team this season (F1 doesn't publish them for "
                     "every race).")
 
+    season_quadrant(season, main, "team_quadrant")
     with st.container(border=True, key="card-team-log"):
         ui.label("Weekend-by-weekend scorecard")
-        ui.note("Qualifying to race finish for both drivers and team points each round; jump straight into Race, Qualifying or Onboard.")
+        ui.note("Qualifying to race finish, Sprint badges (S1–S8 in gold), and GP + Sprint points split each round; jump straight into Race, Sprint, Qualifying or Onboard.")
         tables.team_weekend_log(season, team, main, year)
 
     if info:
@@ -175,12 +196,17 @@ def render() -> None:
 
 def strip(season: Season, team: str, row, drivers: pd.DataFrame, table: pd.DataFrame, rank: int) -> None:
     gp = season.results[(season.results["Team"] == team) & (season.results["Kind"] == "R")]
+    sp = season.results[(season.results["Team"] == team) & (season.results["Kind"] == "S")]
     pole = pole_sitters(season)
     poles = sum(pole.get(r) in set(w["Driver"]) for r, w in gp.groupby("Round"))
     best = int(gp["Position"].min()) if gp["Position"].notna().any() else None
     dnfs = int((~gp["Classified"] & ~gp["Dsq"]).sum())
     n_rounds = max(1, gp["Round"].nunique())
     both = gp.groupby("Round").filter(lambda w: (w["Position"] <= 10).sum() == 2)["Round"].nunique()
+    sp_pts = float(sp["Points"].sum()) if not sp.empty else 0.0
+    gp_pts = float(gp["Points"].sum()) if not gp.empty else float(row["Points"])
+    sp_wins = int((sp["Position"] == 1).sum()) if not sp.empty else 0
+    sp_rounds = int(sp["Round"].nunique()) if not sp.empty else 0
     pts_sub = None
     if len(table) > 1:
         if rank == 1:
@@ -189,16 +215,23 @@ def strip(season: Season, team: str, row, drivers: pd.DataFrame, table: pd.DataF
         else:
             gap = float(table.iloc[0]["Points"] - row["Points"])
             pts_sub = f"-{gap:.0f} to P1" if gap > 0 else "Level with P1"
-    ui.strip([
-        ui.stat("Points", f"{row['Points']:.0f}", small=pts_sub),
+    stats = [
+        ui.stat("Points", f"{row['Points']:.0f}", small=pts_sub,
+                tip=f"GP {gp_pts:g} + Sprint {sp_pts:g}" if sp_rounds else ""),
         ui.stat("Pts / weekend", f"{float(row['Points']) / n_rounds:.1f}"),
         ui.stat("Wins", str(int(row["Wins"]))),
         ui.stat("Podiums", str(int(row["Podiums"]))),
         ui.stat("Poles", str(poles)),
+    ]
+    if sp_rounds:
+        sp_sub = f"{sp_wins} win{'' if sp_wins == 1 else 's'} · {sp_rounds} sprints" if sp_wins else f"{sp_rounds} sprints"
+        stats.append(ui.stat("Sprint pts", f"{sp_pts:g}", small=sp_sub))
+    stats.extend([
         ui.stat("Best finish", f"P{best}" if best else "–"),
         ui.stat("Both in points", str(both), small=f"of {gp['Round'].nunique()}"),
         ui.stat("Retirements", str(dnfs)),
     ])
+    ui.strip(stats)
 
 
 def color_pills(teams: list[str], colors: dict[str, str]) -> None:
@@ -210,16 +243,15 @@ def color_pills(teams: list[str], colors: dict[str, str]) -> None:
         uri = ui.team_logo_uri(team)
         if uri:
             rules.append(
-                f'{pill}::before {{ content: ""; width: 20px; height: 20px; border-radius: 5px; '
-                f'background: color-mix(in srgb, {c} 28%, #141923) url("{uri}") center / 78% no-repeat; '
-                f'border: 1px solid color-mix(in srgb, {c} 60%, transparent); '
-                f'margin-right: 7px; flex: none; }}'
+                f'{pill}::before {{ content: ""; width: 18px; height: 18px; border-radius: 3px; '
+                f'background: light-dark(#151921, transparent) url("{uri}") center / 85% no-repeat; '
+                f'margin-right: 7px; flex: none; opacity: 0.92; }}'
             )
         else:
             rules.append(f'{pill}::before {{ content: ""; width: 4px; height: 14px; border-radius: 2px; '
                          f"background: {c}; margin-right: 8px; flex: none; }}")
         rules.append(f'{pill}[aria-checked="true"] {{ border-color: {c} !important; color: inherit !important; '
-                     f"background: color-mix(in srgb, {c} 16%, transparent) !important; }}")
+                     f"background: color-mix(in srgb, {c} 10%, transparent) !important; }}")
     st.html("<style>" + "".join(rules) + "</style>")
 
 

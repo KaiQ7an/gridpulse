@@ -17,7 +17,9 @@ def test_sidebar_links_are_series_specific_and_keep_the_replay(monkeypatch):
     at.query_params.update(year="2025", round="4", lap="23", drivers="HAM,LEC", view="Tyres", mode="replay")
     at.run()
     assert not at.exception
-    assert [link.label for link in at.sidebar.get("page_link")] == F1_LINKS
+    sidebar_links = [link.label for link in at.sidebar.get("page_link")]
+    assert sidebar_links[:len(F1_LINKS)] == F1_LINKS
+    assert {"Compare these drivers", "Compare Lap 23 onboard", "Qualifying results"} <= set(sidebar_links)
     assert 'series-nav-replay' in ''.join(h.proto.body for h in at.get("html"))
     at.selectbox(key="racing_series").set_value("DTM").run()
     assert not at.exception
@@ -25,7 +27,7 @@ def test_sidebar_links_are_series_specific_and_keep_the_replay(monkeypatch):
     assert at.radio(key="dtm_view").options == ["Championship", "Race weekends", "Teams", "Drivers", "Circuits", "Driver comparison"]
     at.selectbox(key="racing_series").set_value("Formula 1").run()
     assert not at.exception
-    assert [link.label for link in at.sidebar.get("page_link")] == F1_LINKS
+    assert [link.label for link in at.sidebar.get("page_link")][:len(F1_LINKS)] == F1_LINKS
     assert at.slider(key="lap").value == 23
     assert at.toggle(key="no_spoilers").value
     assert at.multiselect(key="focus").value == ["HAM", "LEC"]

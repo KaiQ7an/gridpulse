@@ -99,7 +99,7 @@ def load_season(year: int) -> Season:
                                          "LapTime": best["LapTime"].total_seconds()})
                     if year in FASTEST_LAP_POINT and not _has_points(parts["results"]):
                         rows.loc[(rows["Driver"] == best["Driver"]) & (rows["Position"] <= 10), "Points"] += 1
-            stops = pit_stops(parts["laps"], parts.get("stationary"))
+            stops = pit_stops(parts["laps"], parts.get("stationary"), include_loss=False)
             if not stops.empty:
                 team = dict(zip(parts["results"]["Abbreviation"], parts["results"]["TeamName"]))
                 stop_rows.append(stops.assign(Round=int(r.RoundNumber), Kind=kind, Team=stops["Driver"].map(team)))
@@ -163,16 +163,21 @@ def _colors(res: pd.DataFrame) -> dict[str, str]:
 
 
 def driver_standings(season: Season) -> pd.DataFrame:
-    """Drivers' points so far with wins, podiums, poles, fastest laps and laps led, leader first."""
+    """Drivers' points so far with GP/Sprint splits, wins, podiums, poles, fastest laps and laps led."""
     results = season.results
     gp = results[results["Kind"] == "R"]
+    sp = results[results["Kind"] == "S"]
     latest = results.sort_values("Round").groupby("Driver").tail(1).set_index("Driver")
     table = results.groupby("Driver")["Points"].sum().to_frame()
+    table["GpPoints"] = gp.groupby("Driver")["Points"].sum().reindex(table.index, fill_value=0.0)
+    table["SprintPoints"] = sp.groupby("Driver")["Points"].sum().reindex(table.index, fill_value=0.0)
     table["FullName"] = latest["FullName"]
     table["Team"] = latest["Team"]
     counts = {
         "Wins": gp[gp["Position"] == 1].groupby("Driver").size(),
         "Podiums": gp[gp["Position"] <= 3].groupby("Driver").size(),
+        "SprintWins": sp[sp["Position"] == 1].groupby("Driver").size(),
+        "SprintPodiums": sp[sp["Position"] <= 3].groupby("Driver").size(),
         "Poles": pole_sitters(season).value_counts(),
         "FastestLaps": season.fastest.groupby("Driver").size(),
         "LapsLed": season.led[season.led["Kind"] == "R"].groupby("Driver")["Laps"].sum(),
@@ -180,6 +185,20 @@ def driver_standings(season: Season) -> pd.DataFrame:
     for name, count in counts.items():
         table[name] = count.reindex(table.index, fill_value=0).astype(int)
     return countback(table, results, "Driver").reset_index()
+
+
+def sprint_standings(season: Season) -> pd.DataFrame:
+    """Sprint-only drivers' standings: points, wins and podiums from Sprint sessions."""
+    sp = season.results[season.results["Kind"] == "S"]
+    if sp.empty:
+        return pd.DataFrame(columns=["Driver", "FullName", "Team", "Wins", "Podiums", "Points"])
+    latest = season.results.sort_values("Round").groupby("Driver").tail(1).set_index("Driver")
+    table = sp.groupby("Driver")["Points"].sum().to_frame()
+    table["FullName"] = latest["FullName"]
+    table["Team"] = latest["Team"]
+    table["Wins"] = sp[sp["Position"] == 1].groupby("Driver").size().reindex(table.index, fill_value=0).astype(int)
+    table["Podiums"] = sp[sp["Position"] <= 3].groupby("Driver").size().reindex(table.index, fill_value=0).astype(int)
+    return table.sort_values(["Points", "Wins", "Podiums"], ascending=False, kind="stable").reset_index()
 
 
 def countback(table: pd.DataFrame, results: pd.DataFrame, by: str) -> pd.DataFrame:
@@ -233,12 +252,16 @@ def leaders_by_round(progress: pd.DataFrame, season: Season) -> pd.Series:
 
 
 def standings(season: Season) -> pd.DataFrame:
-    """Constructors' points so far: Team, Points, Wins, Podiums, ordered."""
+    """Constructors' points so far: Team, Points, GpPoints, SprintPoints, Wins, Podiums, SprintWins, ordered."""
     gp = season.results[season.results["Kind"] == "R"]
+    sp = season.results[season.results["Kind"] == "S"]
     table = season.results.groupby("Team")["Points"].sum().to_frame()
+    table["GpPoints"] = gp.groupby("Team")["Points"].sum().reindex(table.index, fill_value=0.0)
+    table["SprintPoints"] = sp.groupby("Team")["Points"].sum().reindex(table.index, fill_value=0.0)
     table["Wins"] = gp[gp["Position"] == 1].groupby("Team").size()
     table["Podiums"] = gp[gp["Position"] <= 3].groupby("Team").size()
-    table = table.fillna(0).astype({"Wins": int, "Podiums": int})
+    table["SprintWins"] = sp[sp["Position"] == 1].groupby("Team").size()
+    table = table.fillna(0).astype({"Wins": int, "Podiums": int, "SprintWins": int})
     return countback(table, season.results, "Team").reset_index()
 
 
@@ -317,25 +340,39 @@ def pit_crews(season: Season, min_stops: int = 5) -> pd.DataFrame:
 
 
 def driver_season(season: Season, driver: str) -> pd.DataFrame:
-    """A driver's weekends: Round, Event, Team, Grid, Position, Status, Classified, Dsq, Points (race and
-    sprint), Quali (position), Pole, Fastest (fastest lap of the Grand Prix), Sprint (sprint finish)."""
+    """A driver's weekends: Round, Event, Team, Grid, Position, Status, Classified, Dsq, Points (GP + Sprint),
+    GpPoints, SprintPoints, Quali (position), Pole, Fastest, Sprint (sprint finish), SprintClassified,
+    SprintDsq, HasSprint."""
     gp = season.results[(season.results["Driver"] == driver) & (season.results["Kind"] == "R")]
-    sprint = season.results[(season.results["Driver"] == driver) & (season.results["Kind"] == "S")]
-    sprint = sprint.set_index("Round")["Position"].where(sprint.set_index("Round")["Classified"])
+    sp_df = season.results[(season.results["Driver"] == driver) & (season.results["Kind"] == "S")].drop_duplicates("Round").set_index("Round")
+    sprint_pos = sp_df["Position"].where(sp_df["Classified"])
+    sprint_pts = sp_df["Points"]
+    gp_pts = gp.set_index("Round")["Points"]
     weekend_points = season.results[season.results["Driver"] == driver].groupby("Round")["Points"].sum()
+    sprint_rounds = set(season.rounds.loc[season.rounds["Sprint"], "Round"]) | set(
+        season.results.loc[season.results["Kind"] == "S", "Round"]
+    )
     quali = season.quali[season.quali["Driver"] == driver].set_index("Round")["Position"]
     fastest = set(season.fastest.loc[season.fastest["Driver"] == driver, "Round"])
     events = season.rounds.set_index("Round")["Event"]
     rows = gp.assign(
         Event=gp["Round"].map(events).str.replace(" Grand Prix", ""),
-        Points=gp["Round"].map(weekend_points).fillna(0),
+        Points=gp["Round"].map(weekend_points).fillna(0.0),
+        GpPoints=gp["Round"].map(gp_pts).fillna(0.0),
+        SprintPoints=gp["Round"].map(sprint_pts).fillna(0.0),
         Quali=gp["Round"].map(quali),
         Pole=gp["Round"].map(pole_sitters(season)).eq(driver),
         Fastest=gp["Round"].isin(fastest),
-        Sprint=gp["Round"].map(sprint),
+        Sprint=gp["Round"].map(sprint_pos),
+        SprintClassified=gp["Round"].map(sp_df["Classified"]).fillna(False).astype(bool),
+        SprintDsq=gp["Round"].map(sp_df["Dsq"]).fillna(False).astype(bool),
+        HasSprint=gp["Round"].isin(sprint_rounds),
     )
-    return rows[["Round", "Event", "Team", "Grid", "Position", "Status", "Classified", "Dsq", "Points", "Quali",
-                 "Pole", "Fastest", "Sprint"]].sort_values("Round").reset_index(drop=True)
+    return rows[[
+        "Round", "Event", "Team", "Grid", "Position", "Status", "Classified", "Dsq",
+        "Points", "GpPoints", "SprintPoints", "Quali", "Pole", "Fastest",
+        "Sprint", "SprintClassified", "SprintDsq", "HasSprint",
+    ]].sort_values("Round").reset_index(drop=True)
 
 
 def driver_highlights(rows: pd.DataFrame) -> list[tuple[str, str, str]]:

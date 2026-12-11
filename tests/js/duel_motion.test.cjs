@@ -318,11 +318,26 @@ test('drone camera varies near-far framing smoothly and keeps both cars in frame
   }
 });
 
-test('classify2026Mode lights up SM and OT flags cleanly without a corner badge', () => {
-  const pick = (r) => ({ available: r.available, sm: r.sm, ot: r.ot, tag: r.tag });
-  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:false,throttle:100,speed:310})),{available:false,sm:false,ot:false,tag:''});
-  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:45,brake:0,speed:140,turnRate:0.08})),{available:true,sm:false,ot:false,tag:''});
-  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:false,gapBehind:0.4})),{available:true,sm:true,ot:false,tag:'SM'});
-  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:0.65})),{available:true,sm:true,ot:true,tag:'SM · OT'});
-  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:1.35})),{available:true,sm:true,ot:false,tag:'SM'});
+test('classify2026Mode lights up SM and OT flags cleanly without a corner badge, and disables SM in wet conditions', () => {
+  const pick = (r) => ({ available: r.available, sm: r.sm, smDisabled: !!r.smDisabled, ot: r.ot, tag: r.tag });
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:false,throttle:100,speed:310})),{available:false,sm:false,smDisabled:false,ot:false,tag:''});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:45,brake:0,speed:140,turnRate:0.08})),{available:true,sm:false,smDisabled:false,ot:false,tag:''});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:false,gapBehind:0.4})),{available:true,sm:true,smDisabled:false,ot:false,tag:'SM'});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:0.65})),{available:true,sm:true,smDisabled:false,ot:true,tag:'SM · OT'});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:1.35})),{available:true,sm:true,smDisabled:false,ot:false,tag:'SM'});
+  // Wet session: Straight Mode (SM) is disabled by Race Control, while electrical Overtake Mode (OT) can still engage within 1.0s in a race
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:285,turnRate:0.005,isRaceLike:false,gapBehind:0.3,wet:true})),{available:true,sm:false,smDisabled:true,ot:false,tag:''});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:260,turnRate:0.005,isRaceLike:true,gapBehind:0.7,wet:true})),{available:true,sm:false,smDisabled:true,ot:true,tag:'OT'});
+});
+
+test('front-wheel steering follows curvature at a station independently of the lap clock', () => {
+  const stations = Array.from({length: 60}, (_, i) => i * 2);
+  const radius = 50;
+  const points = stations.map(s => [radius*Math.sin(s/radius), radius*(1-Math.cos(s/radius)), 0]);
+  const slow = motion.createTrajectory(points, stations);
+  const fast = motion.createTrajectory(points, stations.map(t => t/3));
+  for (let s = 20; s < 95; s += 0.25) {
+    close(slow.steeringAt(s), -Math.atan(3.1/radius), 0.001);
+    close(slow.steeringAt(s), fast.steeringAt(s));
+  }
 });

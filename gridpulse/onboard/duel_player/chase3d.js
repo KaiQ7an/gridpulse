@@ -458,33 +458,202 @@
   }
 
   function buildTyreGeometry(radius, halfWidth) {
-    // Smooth rounded cylindrical tread crown + rounded shoulder profile (36 radial segments)
+    // True 64-segment circular Pirelli 18-inch F1 tyre profile with closed inner barrel
     const r = radius;
     const w = halfWidth;
     const pts = [
-      new THREE.Vector2(r * 0.44, -w * 0.84),
-      new THREE.Vector2(r * 0.65, -w * 0.94),
-      new THREE.Vector2(r * 0.84, -w * 0.99),
-      new THREE.Vector2(r * 0.94, -w * 0.98),
-      new THREE.Vector2(r * 0.985, -w * 0.86),
-      new THREE.Vector2(r * 0.998, -w * 0.62),
+      new THREE.Vector2(r * 0.53, -w * 0.80),
+      new THREE.Vector2(r * 0.56, -w * 0.88),
+      new THREE.Vector2(r * 0.68, -w * 0.96),
+      new THREE.Vector2(r * 0.84, -w * 0.995),
+      new THREE.Vector2(r * 0.945, -w * 0.975),
+      new THREE.Vector2(r * 0.986, -w * 0.86),
+      new THREE.Vector2(r * 0.998, -w * 0.60),
       new THREE.Vector2(r, 0),
-      new THREE.Vector2(r * 0.998, w * 0.62),
-      new THREE.Vector2(r * 0.985, w * 0.86),
-      new THREE.Vector2(r * 0.94, w * 0.98),
-      new THREE.Vector2(r * 0.84, w * 0.99),
-      new THREE.Vector2(r * 0.65, w * 0.94),
-      new THREE.Vector2(r * 0.44, w * 0.84),
+      new THREE.Vector2(r * 0.998, w * 0.60),
+      new THREE.Vector2(r * 0.986, w * 0.86),
+      new THREE.Vector2(r * 0.945, w * 0.975),
+      new THREE.Vector2(r * 0.84, w * 0.995),
+      new THREE.Vector2(r * 0.68, w * 0.96),
+      new THREE.Vector2(r * 0.56, w * 0.88),
+      new THREE.Vector2(r * 0.53, w * 0.80),
+      new THREE.Vector2(r * 0.53, -w * 0.80),
     ];
-    const geo = new THREE.LatheGeometry(pts, 36);
+    const geo = new THREE.LatheGeometry(pts, 64);
     geo.rotateX(Math.PI * 0.5);
     geo.computeVertexNormals();
     return geo;
   }
 
-  function buildTrackMeshData(textures, surface) {
+  function buildWheelBrowGeometry(tyreRadius) {
+    // Concentric circular 2026 carbon over-wheel wake deflector (18mm clear of spinning tyre)
+    const rIn = tyreRadius + 0.018;
+    const rOut = tyreRadius + 0.031;
+    const a0 = 0.36 * Math.PI;
+    const a1 = 0.96 * Math.PI;
+    const shape = new THREE.Shape();
+    shape.absarc(0, 0, rOut, a0, a1, false);
+    shape.absarc(0, 0, rIn, a1, a0, true);
+    shape.closePath();
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.105,
+      bevelEnabled: true,
+      bevelThickness: 0.004,
+      bevelSize: 0.004,
+      bevelSegments: 2,
+      curveSegments: 36,
+    });
+    geo.translate(0, 0, -0.0525);
+    geo.computeVertexNormals();
+    return geo;
+  }
+
+  function stripOuterFrontVanes(sceneRoot) {
+    // Remove non-uniformly X-squashed outer wheel-drum/fender triangles (|z| > 0.485)
+    // from Carbon_FrontVanes while keeping inboard suspension wishbone fairings intact.
+    sceneRoot.traverse(function (obj) {
+      if (!obj.isMesh || obj.name !== "Carbon_FrontVanes" || !obj.geometry) return;
+      const geo = obj.geometry;
+      const pos = geo.attributes && geo.attributes.position;
+      if (!pos) return;
+      if (geo.index) {
+        const src = geo.index.array;
+        const kept = [];
+        for (let i = 0; i + 2 < src.length; i += 3) {
+          const i0 = src[i], i1 = src[i + 1], i2 = src[i + 2];
+          const maxAbsZ = Math.max(Math.abs(pos.getZ(i0)), Math.abs(pos.getZ(i1)), Math.abs(pos.getZ(i2)));
+          if (maxAbsZ <= 0.485) kept.push(i0, i1, i2);
+        }
+        geo.setIndex(kept);
+      }
+      geo.computeBoundingBox();
+      geo.computeBoundingSphere();
+    });
+  }
+
+  function buildSprayTexture() {
+    const cv = document.createElement("canvas");
+    cv.width = 64;
+    cv.height = 64;
+    const g = cv.getContext("2d");
+    const grad = g.createRadialGradient(32, 32, 2, 32, 32, 31);
+    grad.addColorStop(0.0, "rgba(226, 238, 248, 0.58)");
+    grad.addColorStop(0.45, "rgba(203, 220, 236, 0.28)");
+    grad.addColorStop(1.0, "rgba(180, 200, 220, 0.0)");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(cv);
+    return tex;
+  }
+
+  function buildWetSprayPlume(sprayTex) {
+    const count = 34;
+    const positions = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      seeds[i * 3] = (i / count) + ((i * 17) % 7) * 0.015;
+      seeds[i * 3 + 1] = (((i * 29) % 11) / 5.5 - 1.0);
+      seeds[i * 3 + 2] = 0.7 + ((i * 13) % 9) * 0.08;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      map: sprayTex,
+      size: 2.35,
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false,
+      color: 0xdbeafe,
+    });
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    points.renderOrder = 6;
+    points.visible = false;
+    return { points: points, geo: geo, mat: mat, positions: positions, seeds: seeds, count: count };
+  }
+
+  function updateWetSprayPlume(plume, time, speedKmh, active) {
+    if (!plume) return;
+    const intensity = active ? clamp((speedKmh - 55) / 225, 0, 1) : 0;
+    if (intensity <= 0.01) {
+      plume.points.visible = false;
+      return;
+    }
+    plume.points.visible = true;
+    plume.mat.opacity = 0.42 * intensity;
+    plume.mat.size = 1.6 + 1.5 * intensity;
+    const pos = plume.positions;
+    const seeds = plume.seeds;
+    const len = 2.4 + 8.6 * intensity;
+    for (let i = 0; i < plume.count; i++) {
+      const age = (seeds[i * 3] + time * (1.5 + 1.8 * intensity)) % 1.0;
+      const side = seeds[i * 3 + 1];
+      const lift = seeds[i * 3 + 2];
+      // Local car space: +X is forward, -X is behind rear diffuser/tyres
+      pos[i * 3] = -2.25 - age * len;
+      pos[i * 3 + 1] = 0.34 + age * (1.45 + 1.35 * intensity) * lift;
+      pos[i * 3 + 2] = side * (0.55 + age * (1.25 + 0.9 * intensity));
+    }
+    plume.geo.attributes.position.needsUpdate = true;
+  }
+
+  function buildRainField() {
+    const count = 820;
+    const positions = new Float32Array(count * 6);
+    const seeds = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      seeds[i * 3] = ((i * 7919) % 1000) / 1000 - 0.5;
+      seeds[i * 3 + 1] = ((i * 6271) % 1000) / 1000;
+      seeds[i * 3 + 2] = ((i * 4999) % 1000) / 1000 - 0.5;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xcbdcf0,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    lines.frustumCulled = false;
+    lines.renderOrder = 8;
+    return { lines: lines, geo: geo, positions: positions, seeds: seeds, count: count };
+  }
+
+  function updateRainField(rain, camPos, time) {
+    if (!rain) return;
+    const spanX = 56, spanY = 26, spanZ = 56;
+    const pos = rain.positions, seeds = rain.seeds;
+    const fall = time * 24.0;
+    for (let i = 0; i < rain.count; i++) {
+      const sx = seeds[i * 3] * spanX;
+      const sy = ((seeds[i * 3 + 1] * spanY - (fall % spanY) + spanY) % spanY) - 6.0;
+      const sz = seeds[i * 3 + 2] * spanZ;
+      const x = camPos.x + sx;
+      const y = camPos.y + sy;
+      const z = camPos.z + sz;
+      const o = i * 6;
+      pos[o] = x;
+      pos[o + 1] = y;
+      pos[o + 2] = z;
+      pos[o + 3] = x + 0.14;
+      pos[o + 4] = y - 1.15;
+      pos[o + 5] = z + 0.08;
+    }
+    rain.geo.attributes.position.needsUpdate = true;
+  }
+
+  function buildTrackMeshData(textures, surface, isWet) {
     const group = new THREE.Group();
-    const frames = surface.frames;
+    const rawFrames = surface.frames;
+    if (rawFrames.length < 4) return group;
+    // Visual ribbons at ~0.5m spacing have <1.4mm chord sagitta on 22m hairpins while cutting
+    // WebGL vertex/triangle build cost and off-road overlap checks dramatically.
+    const rawStep = rawFrames.length > 1 ? Math.max(0.05, Math.abs(rawFrames[1].s - rawFrames[0].s)) : 0.25;
+    const meshStride = Math.max(1, Math.round(0.5 / rawStep));
+    const frames = [];
+    for (let i = 0; i < rawFrames.length; i += meshStride) frames.push(rawFrames[i]);
+    if (frames[frames.length - 1] !== rawFrames[rawFrames.length - 1]) frames.push(rawFrames[rawFrames.length - 1]);
     const n = frames.length;
     if (n < 4) return group;
     // All surfaces share the envelope used for vehicle grounding and boundary checks.
@@ -607,26 +776,26 @@
 
     // 2. Darker runoff asphalt shoulders (-7.8..-5.85 and +5.85..+7.8)
     const runoffMat = new THREE.MeshStandardMaterial({
-      color: 0x353941,
+      color: isWet ? 0x252a32 : 0x353941,
       map: textures.asphaltColor,
       bumpMap: textures.asphaltBump,
       bumpScale: 0.015,
-      roughness: 0.90,
-      metalness: 0.02,
-      envMapIntensity: 0.45,
+      roughness: isWet ? 0.34 : 0.90,
+      metalness: isWet ? 0.10 : 0.02,
+      envMapIntensity: isWet ? 1.25 : 0.45,
     });
     addRibbon(-7.8, -5.85, -0.026, -0.016, runoffMat, { receiveShadow: true, noFold: true, noRoadOverlap: true });
     addRibbon(5.85, 7.8, -0.016, -0.026, runoffMat, { receiveShadow: true, noFold: true, noRoadOverlap: true });
 
     // 3. Main tarmac follows the shared two-driver envelope, with world-locked UVs.
     const asphaltMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: isWet ? 0x9aa4b2 : 0xffffff,
       map: textures.asphaltColor,
       bumpMap: textures.asphaltBump,
-      bumpScale: 0.018,
-      roughness: 0.84,
-      metalness: 0.03,
-      envMapIntensity: 0.55,
+      bumpScale: isWet ? 0.012 : 0.018,
+      roughness: isWet ? 0.22 : 0.84,
+      metalness: isWet ? 0.14 : 0.03,
+      envMapIntensity: isWet ? 1.55 : 0.55,
     });
     addRibbon(-5.0, 5.0, 0.0, 0.0, asphaltMat, { receiveShadow: true });
 
@@ -637,9 +806,10 @@
       bumpMap: textures.asphaltBump,
       bumpScale: 0.012,
       transparent: true,
-      opacity: 0.30,
-      roughness: 0.72,
-      metalness: 0.04,
+      opacity: isWet ? 0.44 : 0.30,
+      roughness: isWet ? 0.16 : 0.72,
+      metalness: isWet ? 0.16 : 0.04,
+      envMapIntensity: isWet ? 1.65 : 1.0,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -1,
@@ -724,8 +894,9 @@
     addWall(8.0);
 
     // 7b. Instanced trackside catch-fence posts every ~28m (never placed on or near any road surface)
-    if (frames.length > 280) {
-      const stride = 280; // 28m at 0.1m subdivision
+    const meshStep = frames.length > 1 ? Math.max(0.1, Math.abs(frames[1].s - frames[0].s)) : 0.5;
+    const stride = Math.max(1, Math.round(28 / meshStep));
+    if (frames.length > stride) {
       const count = Math.floor(frames.length / stride);
       const placements = [];
       for (let k = 0; k < count; k++) {
@@ -1223,7 +1394,7 @@
       const tyreMesh = new THREE.Mesh(buildTyreGeometry(ws.r, ws.hw), rubberMat);
       tyreMesh.castShadow = true;
       tyreMesh.receiveShadow = true;
-      spin.add(tyreMesh);
+      pivot.add(tyreMesh);
 
       // Recessed alloy wheel cover + center lock nut + Pirelli compound sidewall stripe
       const rimMesh = new THREE.Mesh(
@@ -1520,16 +1691,6 @@
       } else if (n === "Carbon_Floor" || n === "Carbon_SuspHalo" || n === "Carbon_FrontVanes") {
         obj.material = mats.carbonMat;
       } else if (n === "Wheel_FL" || n === "Wheel_FR" || n === "Wheel_RL" || n === "Wheel_RR") {
-        const cloned = obj.material ? obj.material.clone() : mats.carbonMat.clone();
-        if (cloned.map && sharedTextures) {
-          setSRGBTexture(cloned.map);
-          sharedTextures.add(cloned.map);
-        }
-        cloned.roughness = 0.72;
-        cloned.metalness = 0.06;
-        cloned.envMapIntensity = 0.35;
-        obj.material = cloned;
-        ghostMats.push(cloned);
         wheelNodes[n] = obj;
       } else if (obj.material) {
         const cloned = obj.material.clone();
@@ -1545,65 +1706,116 @@
     const steerPivots = [];
     const spinWheels = [];
     const wheelRadii = [];
+    const frontTyreGeo = buildTyreGeometry(0.359, 0.178);
+    const rearTyreGeo = buildTyreGeometry(0.360, 0.222);
+    const frontBrowGeo = buildWheelBrowGeometry(0.359);
+    const glbRubberMat = new THREE.MeshStandardMaterial({
+      color: 0x0c0e12,
+      roughness: 0.88,
+      metalness: 0.02,
+      envMapIntensity: 0.16,
+    });
+    const alloyMat = new THREE.MeshStandardMaterial({
+      color: 0x454d5c,
+      roughness: 0.26,
+      metalness: 0.86,
+      envMapIntensity: 1.05,
+    });
+    const barrelMat = new THREE.MeshStandardMaterial({
+      color: 0x151922,
+      roughness: 0.46,
+      metalness: 0.55,
+      envMapIntensity: 0.45,
+    });
+    ghostMats.push(glbRubberMat, alloyMat, barrelMat);
+
     ["Wheel_FL", "Wheel_FR", "Wheel_RL", "Wheel_RR"].forEach(function (wName) {
       const wMesh = wheelNodes[wName];
       if (!wMesh) return;
       const isFront = wName === "Wheel_FL" || wName === "Wheel_FR";
       const isLeft = wName === "Wheel_FL" || wName === "Wheel_RL";
+      const wRadius = isFront ? 0.359 : 0.360;
+      const hw = isFront ? 0.178 : 0.222;
       const pos = wMesh.position.clone();
+      pos.y = wRadius; // Anchor bottom of tyre cleanly to y = 0.000m road plane
+      if (wMesh.parent) wMesh.parent.remove(wMesh);
+
+      const carrier = new THREE.Group();
+      carrier.position.copy(pos);
       const spin = new THREE.Group();
-      wMesh.position.set(0, 0, 0);
-      wMesh.parent.remove(wMesh);
-      spin.add(wMesh);
 
-      if (!wMesh.geometry.boundingBox) wMesh.geometry.computeBoundingBox();
-      const bb = wMesh.geometry.boundingBox;
-      const outerZ = isLeft ? bb.min.z + 0.012 : bb.max.z - 0.012;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.285, 0.011, 8, 40), mats.tyreStripeMat);
-      ring.position.set(0, 0, outerZ);
-      spin.add(ring);
+      // Replace low-poly, brake-duct-contaminated GLB wheel mesh with true 64-segment circular Pirelli tyre
+      const tyreMesh = new THREE.Mesh(isFront ? frontTyreGeo : rearTyreGeo, glbRubberMat);
+      tyreMesh.castShadow = true;
+      tyreMesh.receiveShadow = true;
+      // A smooth slick is rotationally symmetric. Keep its tessellation fixed in axle space.
+      carrier.add(tyreMesh);
 
-      // 2026 exposed 5-spoke forged alloy wheel detail + center-lock nut (visible spin!)
-      const alloyMat = new THREE.MeshStandardMaterial({
-        color: 0x3b4250,
-        roughness: 0.28,
-        metalness: 0.86,
-        envMapIntensity: 1.0,
+      const outerSide = isLeft ? -1 : 1;
+      const outerZ = outerSide * (hw * 0.94);
+      const faceZ = outerSide * (hw * 0.83);
+
+      // Dual symmetric Pirelli P-Zero sidewall compound arcs (shows crisp rotation while silhouette stays 100% round)
+      [0, Math.PI].forEach(function (baseAng) {
+        const arc = new THREE.Mesh(new THREE.TorusGeometry(wRadius * 0.78, 0.0105, 8, 28, 2.22), mats.tyreStripeMat);
+        arc.position.set(0, 0, outerZ);
+        arc.rotation.z = baseAng;
+        spin.add(arc);
       });
+
+      // Recessed dark wheel barrel + forged 5-spoke alloy rim + machined outer rim lip + center-lock nut
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(wRadius * 0.54, wRadius * 0.54, hw * 1.56, 36), barrelMat);
+      barrel.rotation.x = Math.PI * 0.5;
+      spin.add(barrel);
+
+      const hubLip = new THREE.Mesh(new THREE.TorusGeometry(wRadius * 0.545, 0.013, 10, 40), alloyMat);
+      hubLip.position.set(0, 0, faceZ);
+      spin.add(hubLip);
+
+      const hubCore = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.074, 0.028, 20), alloyMat);
+      hubCore.rotation.x = Math.PI * 0.5;
+      hubCore.position.set(0, 0, faceZ);
+      spin.add(hubCore);
+
+      for (let sk = 0; sk < 5; sk++) {
+        const a = (sk / 5) * Math.PI * 2;
+        [-0.17, 0.17].forEach(function (fork) {
+          const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.015, 0.014), alloyMat);
+          spoke.position.set(Math.cos(a + fork * 0.45) * 0.122, Math.sin(a + fork * 0.45) * 0.122, faceZ);
+          spoke.rotation.z = a + fork;
+          spin.add(spoke);
+        });
+      }
+
       const lockMat = new THREE.MeshStandardMaterial({
         color: isLeft ? 0xe10600 : 0x2563eb,
         roughness: 0.30,
         metalness: 0.72,
       });
-      ghostMats.push(alloyMat, lockMat);
-      const faceZ = isLeft ? bb.min.z + 0.016 : bb.max.z - 0.016;
-      const hubLip = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.012, 8, 28), alloyMat);
-      hubLip.position.set(0, 0, faceZ);
-      spin.add(hubLip);
-      for (let sk = 0; sk < 5; sk++) {
-        const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.185, 0.022, 0.014), alloyMat);
-        const a = (sk / 5) * Math.PI * 2;
-        spoke.position.set(Math.cos(a) * 0.095, Math.sin(a) * 0.095, faceZ);
-        spoke.rotation.z = a;
-        spin.add(spoke);
-      }
-      const centerLock = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.042, 0.024, 12), lockMat);
+      ghostMats.push(lockMat);
+      const centerLock = new THREE.Mesh(new THREE.CylinderGeometry(0.034, 0.040, 0.026, 16), lockMat);
       centerLock.rotation.x = Math.PI * 0.5;
-      centerLock.position.set(0, 0, faceZ + (isLeft ? -0.008 : 0.008));
+      centerLock.position.set(0, 0, faceZ + outerSide * 0.010);
       spin.add(centerLock);
 
+      // Stationary (non-spinning) carbon brake drum inside inner wheel opening
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.210, 0.216, hw * 0.95, 32), mats.carbonMat);
+      drum.rotation.x = Math.PI * 0.5;
+      drum.position.set(0, 0, -outerSide * (hw * 0.42));
+      carrier.add(drum);
+
       if (isFront) {
-        const steer = new THREE.Group();
-        steer.position.copy(pos);
-        steer.add(spin);
-        glb.add(steer);
-        steerPivots.push(steer);
-      } else {
-        spin.position.copy(pos);
-        glb.add(spin);
+        // Steering-linked concentric 2026 over-wheel wake deflector (never clips or wobbles!)
+        const brow = new THREE.Mesh(frontBrowGeo, mats.carbonMat);
+        brow.position.set(0, 0, -outerSide * (hw * 0.68));
+        brow.castShadow = true;
+        carrier.add(brow);
+        steerPivots.push(carrier);
       }
+      carrier.add(spin);
+      glb.add(carrier);
       spinWheels.push(spin);
-      wheelRadii.push(0.36);
+      wheelRadii.push(wRadius);
     });
 
     // Driver helmet (accented per driver), glossy visor, FOM T-cam pod & rear LED rain/ERS brake light
@@ -1804,7 +2016,8 @@
     const vergeTex = buildVergeTexture(maxAniso);
     const grooveTex = buildGrooveTexture(maxAniso);
     const contactTex = buildContactShadowTexture();
-    const sharedTextures = new Set([asphalt.colorTex, asphalt.bumpTex, kerbTex, vergeTex, grooveTex, contactTex, envRT.texture]);
+    const sprayTex = buildSprayTexture();
+    const sharedTextures = new Set([asphalt.colorTex, asphalt.bumpTex, kerbTex, vergeTex, grooveTex, contactTex, sprayTex, envRT.texture]);
     const sharedGeometries = new Set();
     let glbTemplate = null;
     let glbLoading = false;
@@ -1816,6 +2029,7 @@
       new THREE.GLTFLoader().load("./f1_car.glb?v=motion13", function (gltf) {
         glbLoading = false;
         if (destroyed || !gltf || !gltf.scene) return;
+        stripOuterFrontVanes(gltf.scene);
         glbTemplate = gltf.scene;
         if (carRef) applyGLBCarToRig(carRef, glbTemplate, duelRef ? duelRef.ref : null, true, sharedTextures, sharedGeometries);
         if (carOther) applyGLBCarToRig(carOther, glbTemplate, duelRef ? duelRef.other : null, false, sharedTextures, sharedGeometries);
@@ -1833,6 +2047,7 @@
     let carOther = null;
     let trailRef = null;
     let trailOther = null;
+    let rainSystem = null;
     let cornerGroup = null;
     let duelRef = null;
     let dataSignature = "";
@@ -1850,7 +2065,6 @@
     const _tcamEye = new THREE.Vector3();
     const _tcamLook = new THREE.Vector3();
     const _tcamUp = new THREE.Vector3();
-    const _worldUp = new THREE.Vector3(0, 1, 0);
     const groundMatrix = new THREE.Matrix4();
     const groundForward = new THREE.Vector3(), groundUp = new THREE.Vector3(), groundSide = new THREE.Vector3();
     function placeCar(rig, pose, station) {
@@ -1897,6 +2111,7 @@
       carOther = null;
       trailRef = null;
       trailOther = null;
+      rainSystem = null;
       cornerGroup = null;
       cameraRig = null;
     }
@@ -1905,8 +2120,8 @@
       const next = profile === "close" ? "close" : profile === "drone" ? "drone" : profile === "tcam" ? "tcam" : "overview";
       if (next === cameraProfile) return;
       cameraProfile = next;
-      camera.fov = cameraProfile === "close" ? 36 : cameraProfile === "drone" ? 48 : cameraProfile === "tcam" ? 62 : 42;
-      camera.near = cameraProfile === "tcam" ? 0.24 : 0.35;
+      camera.fov = cameraProfile === "close" ? 36 : cameraProfile === "drone" ? 48 : cameraProfile === "tcam" ? 46 : 42;
+      camera.near = cameraProfile === "tcam" ? 0.22 : 0.35;
       camera.updateProjectionMatrix();
       if (motionPath && cameraProfile !== "tcam") cameraRig = GridPulseMotion.createCameraRig(motionPath, cameraProfile);
     }
@@ -1917,7 +2132,8 @@
 
     function setData(D, motion) {
       if (destroyed || !D) return;
-      const sig = [D.motion_version, D.title, D.session, D.lap_m, D.ref.code, D.other.code, D.ref.duration, D.other.duration].join("|");
+      const isWet = !!D.wet;
+      const sig = [D.motion_version, D.title, D.session, isWet ? 1 : 0, D.lap_m, D.ref.code, D.other.code, D.ref.duration, D.other.duration].join("|");
       if (sig === dataSignature && duelGroup) {
         duelRef = D;
         return;
@@ -1925,6 +2141,14 @@
       dataSignature = sig;
       duelRef = D;
       clearDuelScene();
+      scene.fog.color.setHex(isWet ? 0x8695a6 : 0xd8e2ec);
+      scene.fog.near = isWet ? 95 : 155;
+      scene.fog.far = isWet ? 360 : 480;
+      hemi.color.setHex(isWet ? 0xa9bfd4 : 0xd4e6fa);
+      hemi.intensity = isWet ? 0.50 : 0.42;
+      sun.color.setHex(isWet ? 0xd8e3f0 : 0xfff5e4);
+      sun.intensity = isWet ? 1.05 : 1.48;
+
       sharedMotion = motion || GridPulseMotion.createDuelMotion(D);
       motionPath = sharedMotion.path;
       cameraRig = GridPulseMotion.createCameraRig(motionPath, cameraProfile);
@@ -1940,7 +2164,7 @@
         kerbTex: kerbTex,
         vergeTex: vergeTex,
         grooveTex: grooveTex,
-      }, roadSurface);
+      }, roadSurface, isWet);
       duelGroup.add(trackMesh);
 
       // Trackside corner marker poles (toggled cleanly by Overlays control)
@@ -1988,6 +2212,10 @@
 
       carRef = buildCarRig(D.ref, true, contactTex);
       carOther = buildCarRig(D.other, false, contactTex);
+      carRef.wetSpray = buildWetSprayPlume(sprayTex);
+      carOther.wetSpray = buildWetSprayPlume(sprayTex);
+      carRef.rig.add(carRef.wetSpray.points);
+      carOther.rig.add(carOther.wetSpray.points);
       if (glbTemplate) {
         applyGLBCarToRig(carRef, glbTemplate, D.ref, true, sharedTextures, sharedGeometries);
         applyGLBCarToRig(carOther, glbTemplate, D.other, false, sharedTextures, sharedGeometries);
@@ -1997,6 +2225,11 @@
       }
       duelGroup.add(carOther.rig);
       duelGroup.add(carRef.rig);
+
+      if (isWet) {
+        rainSystem = buildRainField();
+        duelGroup.add(rainSystem.lines);
+      }
 
       trailRef = buildTrailRibbon(D.ref.color, 12);
       trailOther = buildTrailRibbon(D.other.color, 12);
@@ -2016,17 +2249,16 @@
 
     function setGhostOpacity(rigObj, alpha) {
       const isGhost = alpha < 0.99;
+      // Keep depthWrite=true even when semi-transparent so the car's outer skin always
+      // occludes its own internal chassis/tyre shells (eliminating inside-out X-ray artifacts).
+      rigObj.rig.renderOrder = isGhost ? 4 : 1;
       for (let i = 0; i < rigObj.ghostMats.length; i++) {
         const m = rigObj.ghostMats[i];
         m.transparent = isGhost;
         m.opacity = alpha;
-        m.depthWrite = !isGhost;
+        m.depthWrite = true;
       }
       rigObj.contactMat.opacity = isGhost ? 0.42 : 0.82;
-    }
-
-    function angDiff(a, b) {
-      return Math.atan2(Math.sin(a - b), Math.cos(a - b));
     }
 
     function projectToScreen(wx, wy, wz, cssW, cssH) {
@@ -2050,13 +2282,13 @@
 
       // Update Ref car kinematics strictly from measured travelled distance `rs` & track pitch
 
-      const rSteer = clamp(-angDiff(refTrajectory.sample(time + 0.18).ang, pRef.ang) * 1.35, -0.34, 0.34);
+      const rSteer = refTrajectory.steeringAt(pRef.distance);
       for (let i = 0; i < carRef.steerPivots.length; i++) carRef.steerPivots[i].rotation.y = rSteer;
       for (let i = 0; i < carRef.spinWheels.length; i++) {
         carRef.spinWheels[i].rotation.z = -(pRef.distance / carRef.wheelRadii[i]);
       }
       function updateAeroState(carObj, mode, brkOn) {
-        const smTarget = mode && (mode.sm || mode.ot) ? 1 : 0;
+        const smTarget = mode && mode.sm ? 1 : 0;
         const otTarget = mode && mode.ot ? 1 : 0;
         const rate = Math.min(1, dt * 8.5);
         carObj.smBlend += (smTarget - carObj.smBlend) * rate;
@@ -2077,6 +2309,10 @@
         } else if (carObj.otBlend > 0.15) {
           carObj.tailLightMat.emissive.setHex(0xa855f7);
           carObj.tailLightMat.emissiveIntensity = 1.7 * carObj.otBlend;
+        } else if (duelRef && duelRef.wet) {
+          // FIA 4 Hz pulsing red wet-weather rear rain light
+          carObj.tailLightMat.emissive.setHex(0xff1e00);
+          carObj.tailLightMat.emissiveIntensity = Math.sin(time * Math.PI * 8) > -0.15 ? 1.45 : 0.18;
         } else {
           carObj.tailLightMat.emissiveIntensity = 0.0;
         }
@@ -2088,7 +2324,7 @@
 
       // Update Other comparison car kinematics & overlap ghost transparency (Ref always stays 100% solid)
 
-      const oSteer = clamp(-angDiff(otherTrajectory.sample(time + 0.18).ang, pOther.ang) * 1.35, -0.34, 0.34);
+      const oSteer = otherTrajectory.steeringAt(pOther.distance);
       for (let i = 0; i < carOther.steerPivots.length; i++) carOther.steerPivots[i].rotation.y = oSteer;
       for (let i = 0; i < carOther.spinWheels.length; i++) {
         carOther.spinWheels[i].rotation.z = -(pOther.distance / carOther.wheelRadii[i]);
@@ -2097,12 +2333,21 @@
       carOther.bodyGroup.rotation.z = 0;
       updateAeroState(carOther, state.oMode, oBrk);
 
-      // Smooth fade on the non-onboard comparison car only when overlapping (3.5..6.5m)
+      // Only fade the comparison car during true physical overlap (keep cars ahead in T-Cam 100% solid)
       const sep = Math.hypot(pRef.x - pOther.x, pRef.z - pOther.z);
-      const overlapAlpha = sep >= 6.5 ? 1.0 : sep <= 3.5 ? 0.48 : 0.48 + 0.52 * ((sep - 3.5) / 3.0);
-      const ridingOther = cameraProfile === "tcam" && tcamTarget === "other";
+      const isTcam = cameraProfile === "tcam";
+      const fadeStart = isTcam ? 3.5 : 4.6;
+      const fadeEnd = isTcam ? 1.9 : 2.4;
+      const minAlpha = isTcam ? 0.38 : 0.58;
+      const overlapAlpha = sep >= fadeStart ? 1.0 : sep <= fadeEnd ? minAlpha
+        : minAlpha + (1.0 - minAlpha) * ((sep - fadeEnd) / (fadeStart - fadeEnd));
+      const ridingOther = isTcam && tcamTarget === "other";
       setGhostOpacity(carRef, ridingOther ? overlapAlpha : 1.0);
       setGhostOpacity(carOther, ridingOther ? 1.0 : overlapAlpha);
+
+      const wetActive = !!(duelRef && duelRef.wet);
+      updateWetSprayPlume(carRef.wetSpray, time, state.rSpeed || 0, wetActive && !(isTcam && !ridingOther));
+      updateWetSprayPlume(carOther.wetSpray, time, state.oSpeed || 0, wetActive && !(isTcam && ridingOther));
 
       // Restrained trails & trackside markers toggle cleanly with Overlays switch
       const showOv = !!state.overlays;
@@ -2118,17 +2363,11 @@
       if (carOther.tCamBadge) carOther.tCamBadge.visible = !(cameraProfile === "tcam" && ridingOther);
       if (cameraProfile === "tcam") {
         const hostCar = ridingOther ? carOther : carRef;
-        const hostSteer = ridingOther ? oSteer : rSteer;
-        const hostSpeed = ridingOther ? (state.oSpeed || 0) : (state.rSpeed || 0);
-        const dynFov = 60 + clamp((hostSpeed - 120) / 215, 0, 1) * 5.5;
-        if (Math.abs(camera.fov - dynFov) > 0.15) {
-          camera.fov = dynFov;
-          camera.updateProjectionMatrix();
-        }
+        // The broadcast pod has a fixed lens and is rigidly mounted to the chassis.
         hostCar.rig.updateMatrixWorld(true);
-        _tcamEye.set(-0.18, 1.24, 0.03).applyMatrix4(hostCar.rig.matrixWorld);
-        _tcamLook.set(18.0, 0.65, -hostSteer * 5.2).applyMatrix4(hostCar.rig.matrixWorld);
-        _tcamUp.set(0, 1, 0).applyQuaternion(hostCar.rig.quaternion).lerp(_worldUp, 0.35).normalize();
+        _tcamEye.set(-0.26, 1.17, 0.0).applyMatrix4(hostCar.rig.matrixWorld);
+        _tcamLook.set(19.0, 0.28, 0).applyMatrix4(hostCar.rig.matrixWorld);
+        _tcamUp.set(0, 1, 0).applyQuaternion(hostCar.rig.quaternion).normalize();
         camera.position.copy(_tcamEye);
         camera.up.copy(_tcamUp);
         camera.lookAt(_tcamLook);
@@ -2150,6 +2389,7 @@
       }
 
       skyDome.position.copy(camera.position);
+      if (rainSystem) updateRainField(rainSystem, camera.position, time);
       const texel=52/2048;
       const sx = Math.round(pRef.x/texel)*texel;
       const sy = Math.round(pRef.y/texel)*texel;
@@ -2191,6 +2431,7 @@
       vergeTex.dispose();
       grooveTex.dispose();
       contactTex.dispose();
+      sprayTex.dispose();
       if (renderer.shadowMap && sun.shadow && sun.shadow.map) {
         sun.shadow.map.dispose();
       }

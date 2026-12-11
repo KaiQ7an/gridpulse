@@ -524,14 +524,16 @@
           ctx.ellipse(-2.95, 0, 0.72, 0.42, 0, 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.strokeStyle = "rgba(56,189,248,0.72)";
-        ctx.lineWidth = 0.08;
-        [-0.50, 0.50].forEach(function (wz) {
-          ctx.beginPath();
-          ctx.moveTo(-2.55, wz);
-          ctx.lineTo(-3.65, wz);
-          ctx.stroke();
-        });
+        if (item.mode.sm) {
+          ctx.strokeStyle = "rgba(56,189,248,0.72)";
+          ctx.lineWidth = 0.08;
+          [-0.50, 0.50].forEach(function (wz) {
+            ctx.beginPath();
+            ctx.moveTo(-2.55, wz);
+            ctx.lineTo(-3.65, wz);
+            ctx.stroke();
+          });
+        }
         ctx.restore();
       }
       if (overlays) {
@@ -564,6 +566,7 @@
     };
     drawCarLabels3D(W,H,{refScreen:project2D(rmx,rmy),otherScreen:project2D(omx,omy)});
     drawMiniMapOverlay(W, H);
+    drawBroadcastTimingOverlay(W, H);
   }
 
   function drawMapCar(toXY, px, py, car, t, tagUp, W, H, s) {
@@ -808,6 +811,7 @@
       const p1 = duelMotion.pose(isRef, Math.min(maxT, t + 0.15));
       const dAng = Math.atan2(Math.sin(p1.ang - p0.ang), Math.cos(p1.ang - p0.ang));
       const gapBehind = isRef ? (g > 0 ? g : 0) : (g < 0 ? -g : 0);
+      const carWet = !!(D.wet || car.tyre === "I" || car.tyre === "W");
       return GridPulseMotion.classify2026Mode({
         hasThrottle: car.has_throttle !== false,
         throttle: sampleAt(car.throttle, t),
@@ -816,6 +820,7 @@
         turnRate: dAng,
         isRaceLike: isRaceLike,
         gapBehind: gapBehind,
+        wet: carWet,
       });
     });
   }
@@ -865,7 +870,18 @@
       const smEl = document.getElementById("gp_sm" + i);
       const otEl = document.getElementById("gp_ot" + i);
       const m = modes[i];
-      if (smEl) smEl.className = "aero-badge sm " + (m && m.sm ? "on" : "off");
+      const smOffWet = !!(D.wet || (m && m.smDisabled));
+      if (smEl) {
+        if (smOffWet) {
+          smEl.className = "aero-badge sm disabled";
+          smEl.textContent = "SM OFF";
+          smEl.title = "Straight Mode disabled in wet conditions (rear wing locked in high downforce)";
+        } else {
+          smEl.className = "aero-badge sm " + (m && m.sm ? "on" : "off");
+          smEl.textContent = "SM";
+          smEl.title = "Straight Mode (active aero, schematic from full-throttle straight)";
+        }
+      }
       if (otEl) otEl.className = "aero-badge ot " + (m && m.ot ? "on" : "off");
     });
   }
@@ -963,6 +979,366 @@
     ctx.restore();
   }
 
+  function sectorTimingInfo(car) {
+    const secs = car.sectors || [];
+    const cols = car.sector_colors || [];
+    const s0 = typeof secs[0] === "number" && secs[0] > 0 ? secs[0] : null;
+    const s1 = typeof secs[1] === "number" && secs[1] > 0 ? secs[1] : null;
+    const s2 = typeof secs[2] === "number" && secs[2] > 0 ? secs[2] : null;
+    const c0 = s0;
+    const c1 = s0 != null && s1 != null ? s0 + s1 : null;
+    const c2 = s2 != null ? (car.duration || (c1 != null ? c1 + s2 : null)) : null;
+    const vals = [s0, s1, s2];
+    const resolved = [0, 1, 2].map(function (j) {
+      if (vals[j] == null) return null;
+      const raw = cols[j];
+      if (raw === "purple" || raw === "green" || raw === "yellow") return raw;
+      return null;
+    });
+    return { secs: vals, cross: [c0, c1, c2], colors: resolved };
+  }
+
+  function sectorSwatchStyle(status) {
+    if (status === "purple") {
+      return { bg: "#9333ea", stroke: "#d8b4fe", fg: "#ffffff", bar: "#a855f7", tag: "PURPLE" };
+    }
+    if (status === "yellow") {
+      return { bg: "#eab308", stroke: "#fef08a", fg: "#0f172a", bar: "#facc15", tag: "YLW" };
+    }
+    if (status !== "green") return { bg: "#475569", stroke: "#94a3b8", fg: "#fff", bar: "#94a3b8", tag: "TIME" };
+    return { bg: "#16a34a", stroke: "#86efac", fg: "#ffffff", bar: "#22c55e", tag: "PB" };
+  }
+
+  function drawBroadcastTimingOverlay(W, H) {
+    if (!D || !overlays) return;
+    const s = cvDpr;
+    const rInfo = sectorTimingInfo(D.ref);
+    const oInfo = sectorTimingInfo(D.other);
+    const g = duelMotion.gap(curT);
+    const maxT = D.times[D.times.length - 1] || 1;
+    const bothFinished = curT >= Math.max(D.ref.duration || maxT, D.other.duration || maxT) - 0.01;
+
+    // 1. Top-center persistent F1 live gap + progressive S1/S2/S3 sector bar pod
+    const narrow = W < 620 * s;
+    const pw = Math.round(Math.min(264 * s, narrow ? W - 208 * s : W - 28 * s));
+    const ph = Math.round(52 * s);
+    const px = narrow ? Math.round(W - pw - 12 * s) : Math.round((W - pw) * 0.5);
+    const py = narrow ? Math.round(38 * s) : Math.round(10 * s);
+
+    ctx.save();
+    ctx.fillStyle = "rgba(9, 13, 21, 0.84)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.17)";
+    ctx.lineWidth = s;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 8 * s);
+    ctx.fill();
+    ctx.stroke();
+
+    const evenGap = Math.abs(g) < 0.005;
+    const refAhead = !evenGap && g > 0;
+    const leadCol = evenGap ? "#94a3b8" : (refAhead ? D.ref.color : segColor("other"));
+    const leadCode = refAhead ? D.ref.code : D.other.code;
+    const trailCode = refAhead ? D.other.code : D.ref.code;
+
+    ctx.fillStyle = leadCol;
+    ctx.beginPath();
+    ctx.roundRect(px, py, 3.8 * s, 21 * s, [8 * s, 0, 0, 0]);
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(148, 163, 184, 0.88)";
+    ctx.font = "800 " + Math.round(8 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(bothFinished ? "FINAL GAP" : "LIVE DELTA", px + 10 * s, py + 11 * s);
+
+    ctx.textAlign = "right";
+    if (evenGap) {
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = "800 " + Math.round(11 * s) + "px -apple-system,sans-serif";
+      ctx.fillText("EVEN 0.000s", px + pw - 9 * s, py + 11 * s);
+    } else {
+      const gapStr = "-" + Math.abs(g).toFixed(3) + "s";
+      const vsStr = " vs " + trailCode;
+      ctx.font = "700 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+      const vsW = ctx.measureText(vsStr).width;
+      ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
+      ctx.fillText(vsStr, px + pw - 9 * s, py + 11 * s);
+
+      ctx.font = "800 " + Math.round(11.5 * s) + "px -apple-system,sans-serif";
+      ctx.fillStyle = "#4ade80";
+      ctx.fillText(gapStr, px + pw - 9 * s - vsW - 2 * s, py + 11 * s);
+      const gapW = ctx.measureText(gapStr).width;
+
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(leadCode, px + pw - 9 * s - vsW - gapW - 7 * s, py + 11 * s);
+    }
+
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.beginPath();
+    ctx.moveTo(px + 8 * s, py + 21 * s);
+    ctx.lineTo(px + pw - 8 * s, py + 21 * s);
+    ctx.stroke();
+
+    // Two mini sector rows inside the top pod
+    [
+      { car: D.ref, info: rInfo, col: D.ref.color, ry: py + 24 * s },
+      { car: D.other, info: oInfo, col: segColor("other"), ry: py + 37.5 * s },
+    ].forEach(function (row) {
+      ctx.fillStyle = row.col;
+      ctx.beginPath();
+      ctx.arc(px + 11 * s, row.ry + 4.5 * s, 2.8 * s, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "800 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(row.car.code, px + 17 * s, row.ry + 5 * s);
+
+      const barX0 = px + 47 * s;
+      const availW = pw - 56 * s;
+      const gapW = 4 * s;
+      const segW = (availW - gapW * 2) / 3;
+      const segH = 8.5 * s;
+
+      for (let j = 0; j < 3; j++) {
+        const sx = barX0 + j * (segW + gapW);
+        const tEnd = row.info.cross[j];
+        const tStart = j === 0 ? 0 : (row.info.cross[j - 1] || 0);
+        ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+        ctx.beginPath();
+        ctx.roundRect(sx, row.ry + 0.5 * s, segW, segH, 2.5 * s);
+        ctx.fill();
+
+        if (tEnd != null && curT >= tEnd) {
+          const sw = sectorSwatchStyle(row.info.colors[j]);
+          ctx.fillStyle = sw.bar;
+          ctx.beginPath();
+          ctx.roundRect(sx, row.ry + 0.5 * s, segW, segH, 2.5 * s);
+          ctx.fill();
+          // OpenF1 publishes final segment colours without individual crossing times.
+          // Reveal this thin timing strip only once the driver's sector is complete.
+          const mini = row.car.timing_segments?.[j] || [];
+          if (mini.length) {
+            const w = segW / mini.length;
+            mini.forEach(function (code, i) {
+              ctx.fillStyle = MINI_STATUS[code]?.[2] || "#64748b";
+              ctx.fillRect(sx + i*w, row.ry + segH + s, Math.max(0.5*s, w - s), 2.5*s);
+            });
+          }
+          if (curT - tEnd < 0.4) {
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.3 * s;
+            ctx.stroke();
+            ctx.lineWidth = s;
+          }
+          if (row.info.secs[j] != null && segW >= 50 * s) {
+            ctx.fillStyle = row.info.colors[j] === "yellow" ? "#0f172a" : "#ffffff";
+            ctx.font = "800 " + Math.round(7.2 * s) + "px -apple-system,sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(row.info.secs[j].toFixed(3), sx + segW * 0.5, row.ry + 5 * s);
+          }
+        } else if (tEnd != null && curT > tStart) {
+          const frac = Math.max(0.04, Math.min(0.98, (curT - tStart) / Math.max(0.1, tEnd - tStart)));
+          ctx.fillStyle = "rgba(226, 232, 240, 0.34)";
+          ctx.beginPath();
+          ctx.roundRect(sx, row.ry + 0.5 * s, segW * frac, segH, 2.5 * s);
+          ctx.fill();
+        }
+      }
+    });
+
+    // 2. F1 TV Broadcast Sector-Complete Split Comparison Popup Card (S1, S2, S3/Finish)
+    let activeIdx = -1;
+    let tFirst = 0;
+    let tSecond = 0;
+    let winEnd = 0;
+    for (let k = 0; k < 3; k++) {
+      const rc = rInfo.cross[k];
+      const oc = oInfo.cross[k];
+      if (rc == null || oc == null) continue;
+      const tf = Math.min(rc, oc);
+      const ts = Math.max(rc, oc);
+      let nextTf = Infinity;
+      if (k < 2 && rInfo.cross[k + 1] != null && oInfo.cross[k + 1] != null) {
+        nextTf = Math.min(rInfo.cross[k + 1], oInfo.cross[k + 1]);
+      }
+      const we = k === 2 ? maxT + 10 : Math.min(nextTf - 0.25, ts + 4.2);
+      if (curT >= tf && curT <= we) {
+        activeIdx = k;
+        tFirst = tf;
+        tSecond = ts;
+        winEnd = we;
+      }
+    }
+
+    if (activeIdx >= 0) {
+      const enterP = Math.min(1, (curT - tFirst) / 0.22);
+      const easeIn = 1 - Math.pow(1 - enterP, 3);
+      const fadeOut = activeIdx === 2 ? 1 : Math.min(1, Math.max(0, (winEnd - curT) / 0.42));
+      const alpha = easeIn * fadeOut;
+
+      if (alpha > 0.02) {
+        const cw = Math.round(Math.min(356 * s, W - 24 * s));
+        const ch = Math.round(80 * s);
+        const cx = Math.round((W - cw) * 0.5);
+        const baseCy = narrow ? Math.round(Math.max(132 * s, py + ph + 8 * s)) : Math.round(py + ph + 7 * s);
+        const cy = Math.round(baseCy - (1 - easeIn) * 8 * s);
+
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = "rgba(8, 12, 20, 0.91)";
+        const anyPurple = rInfo.colors[activeIdx] === "purple" || oInfo.colors[activeIdx] === "purple";
+        ctx.strokeStyle = anyPurple ? "rgba(192, 132, 252, 0.55)" : "rgba(255, 255, 255, 0.22)";
+        ctx.lineWidth = 1.2 * s;
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, cw, ch, 9 * s);
+        ctx.fill();
+        ctx.stroke();
+
+        // Header strip
+        ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+        ctx.beginPath();
+        ctx.roundRect(cx, cy, cw, 22 * s, [9 * s, 9 * s, 0, 0]);
+        ctx.fill();
+
+        ctx.fillStyle = anyPurple ? "#a855f7" : "#e10600";
+        ctx.beginPath();
+        ctx.roundRect(cx + 9 * s, cy + 5.5 * s, 3.5 * s, 11 * s, 1.5 * s);
+        ctx.fill();
+
+        const hdrTitle = activeIdx === 2 ? "SECTOR 3 · LAP FINISH" : ("SECTOR " + (activeIdx + 1) + " SPLIT");
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "800 " + Math.round(9 * s) + "px -apple-system,sans-serif";
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(hdrTitle, cx + 17 * s, cy + 11.5 * s);
+
+        const bothCrossed = curT >= tSecond - 0.0005;
+        const rCum = rInfo.cross[activeIdx];
+        const oCum = oInfo.cross[activeIdx];
+        ctx.textAlign = "right";
+        if (bothCrossed) {
+          const cumDiff = rCum - oCum;
+          let verdict = "SPLIT EVEN 0.000s";
+          let vCol = "#e2e8f0";
+          if (Math.abs(cumDiff) >= 0.001) {
+            const aheadCode = cumDiff < 0 ? D.ref.code : D.other.code;
+            verdict = aheadCode + " -" + Math.abs(cumDiff).toFixed(3) + "s " + (activeIdx === 2 ? "FASTER" : "AHEAD");
+            vCol = "#4ade80";
+          }
+          ctx.fillStyle = vCol;
+          ctx.font = "800 " + Math.round(9 * s) + "px -apple-system,sans-serif";
+          ctx.fillText(verdict, cx + cw - 10 * s, cy + 11.5 * s);
+        } else {
+          const firstCar = rCum <= oCum ? D.ref : D.other;
+          const liveTick = "+" + Math.max(0, curT - tFirst).toFixed(2) + "s...";
+          ctx.fillStyle = "#fcd34d";
+          ctx.font = "800 " + Math.round(8.8 * s) + "px -apple-system,sans-serif";
+          ctx.fillText(firstCar.code + " IN · " + liveTick, cx + cw - 10 * s, cy + 11.5 * s);
+        }
+
+        // Two driver comparison rows
+        [
+          { car: D.ref, info: rInfo, opp: oInfo, col: D.ref.color, ry: cy + 25 * s },
+          { car: D.other, info: oInfo, opp: rInfo, col: segColor("other"), ry: cy + 52 * s },
+        ].forEach(function (row) {
+          const tCross = row.info.cross[activeIdx];
+          const oppCross = row.opp.cross[activeIdx];
+          const secVal = row.info.secs[activeIdx];
+          const oppSec = row.opp.secs[activeIdx];
+          const crossed = curT >= tCross - 0.0005;
+          const status = row.info.colors[activeIdx];
+          const sw = sectorSwatchStyle(status);
+
+          // Team vertical stripe + driver code
+          ctx.fillStyle = row.col;
+          ctx.beginPath();
+          ctx.roundRect(cx + 9 * s, row.ry + 2 * s, 3.5 * s, 20 * s, 1.5 * s);
+          ctx.fill();
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.font = "800 " + Math.round(10.5 * s) + "px -apple-system,sans-serif";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(row.car.code, cx + 17 * s, row.ry + 12 * s);
+
+          // Official F1 Purple / Green / Yellow sector swatch box
+          const compact = cw < 340 * s;
+          const bx = cx + (compact ? 50 * s : 56 * s);
+          const bw = compact ? 96 * s : 114 * s;
+          const bh = 20 * s;
+          const by = row.ry + 2 * s;
+          if (crossed && secVal != null) {
+            ctx.fillStyle = sw.bg;
+            ctx.strokeStyle = curT - tCross < 0.35 ? "#ffffff" : sw.stroke;
+            ctx.lineWidth = (curT - tCross < 0.35 ? 1.8 : 1.0) * s;
+            ctx.beginPath();
+            ctx.roundRect(bx, by, bw, bh, 4.5 * s);
+            ctx.fill();
+            ctx.stroke();
+            ctx.lineWidth = s;
+
+            ctx.fillStyle = sw.fg;
+            ctx.font = "800 " + Math.round(7.5 * s) + "px -apple-system,sans-serif";
+            ctx.textAlign = "left";
+            ctx.fillText(sw.tag, bx + 7 * s, by + bh * 0.5 + 0.5);
+
+            ctx.font = "800 " + Math.round(10.5 * s) + "px -apple-system,sans-serif";
+            ctx.textAlign = "right";
+            ctx.fillText(secVal.toFixed(3) + "s", bx + bw - 7 * s, by + bh * 0.5 + 0.5);
+          } else {
+            ctx.fillStyle = "rgba(30, 41, 59, 0.75)";
+            ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
+            ctx.beginPath();
+            ctx.roundRect(bx, by, bw, bh, 4.5 * s);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#cbd5e1";
+            ctx.font = "700 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("RUNNING +" + Math.max(0, curT - tFirst).toFixed(2) + "s", bx + bw * 0.5, by + bh * 0.5 + 0.5);
+          }
+
+          // Sector delta column (S1/S2/S3 head-to-head)
+          const dxCol = bx + bw + (compact ? 56 * s : 68 * s);
+          ctx.textAlign = "right";
+          if (bothCrossed && secVal != null && oppSec != null) {
+            const sDiff = secVal - oppSec;
+            const sLbl = "S" + (activeIdx + 1) + " ";
+            if (Math.abs(sDiff) < 0.0005) {
+              ctx.fillStyle = "#cbd5e1";
+              ctx.font = "700 " + Math.round(9 * s) + "px -apple-system,sans-serif";
+              ctx.fillText(sLbl + "0.000s", dxCol, row.ry + 12 * s);
+            } else if (sDiff < 0) {
+              ctx.fillStyle = status === "purple" ? "#e9d5ff" : "#4ade80";
+              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
+              ctx.fillText(sLbl + sDiff.toFixed(3) + "s", dxCol, row.ry + 12 * s);
+            } else {
+              ctx.fillStyle = "#fcd34d";
+              ctx.font = "700 " + Math.round(9 * s) + "px -apple-system,sans-serif";
+              ctx.fillText(sLbl + "+" + sDiff.toFixed(3) + "s", dxCol, row.ry + 12 * s);
+            }
+          }
+
+          // Cumulative split / final lap time column (far right)
+          const rxCol = cx + cw - 10 * s;
+          if (crossed) {
+            if (!bothCrossed || tCross <= oppCross + 0.0005) {
+              ctx.fillStyle = "#f8fafc";
+              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
+              ctx.fillText(activeIdx === 2 ? fmt(tCross) : ("Split " + tCross.toFixed(3)), rxCol, row.ry + 12 * s);
+            } else {
+              ctx.fillStyle = "#fda4af";
+              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
+              ctx.fillText("+" + (tCross - oppCross).toFixed(3) + "s", rxCol, row.ry + 12 * s);
+            }
+          }
+        });
+      }
+    }
+    ctx.restore();
+  }
+
   function drawTcamHudOverlay(W, H, modes) {
     if (!D || !overlays || stats.view !== "3d-tcam") return;
     const isOther = tcamTarget === "other";
@@ -1035,21 +1411,31 @@
     ctx.fill();
 
     // SM / OT lamps
+    const smDisabled = !!(D.wet || (mode && mode.smDisabled));
     const lamps = [
-      { txt: "SM", on: !!(mode && mode.sm), bg: "rgba(14,165,233,0.3)", fg: "#38bdf8", x: px + pw - 56 * s },
-      { txt: "OT", on: !!(mode && mode.ot), bg: "rgba(168,85,247,0.34)", fg: "#e9d5ff", x: px + pw - 29 * s },
+      { txt: "SM", on: !smDisabled && !!(mode && mode.sm), disabled: smDisabled, bg: "rgba(14,165,233,0.3)", fg: "#38bdf8", x: px + pw - 56 * s },
+      { txt: "OT", on: !!(mode && mode.ot), disabled: false, bg: "rgba(168,85,247,0.34)", fg: "#e9d5ff", x: px + pw - 29 * s },
     ];
     ctx.font = "800 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
     ctx.textAlign = "center";
     lamps.forEach(function (l) {
-      ctx.fillStyle = l.on ? l.bg : "rgba(100,116,139,0.14)";
-      ctx.strokeStyle = l.on ? l.fg : "rgba(148,163,184,0.22)";
+      ctx.fillStyle = l.on ? l.bg : (l.disabled ? "rgba(30,58,138,0.22)" : "rgba(100,116,139,0.14)");
+      ctx.strokeStyle = l.on ? l.fg : (l.disabled ? "rgba(96,165,250,0.34)" : "rgba(148,163,184,0.22)");
       ctx.beginPath();
       ctx.roundRect(l.x, py + 12 * s, 23 * s, 18 * s, 4 * s);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = l.on ? l.fg : "rgba(148,163,184,0.45)";
+      ctx.fillStyle = l.on ? l.fg : (l.disabled ? "rgba(147,197,253,0.58)" : "rgba(148,163,184,0.45)");
       ctx.fillText(l.txt, l.x + 11.5 * s, py + 21.5 * s);
+      if (l.disabled) {
+        ctx.strokeStyle = "rgba(248,113,113,0.72)";
+        ctx.lineWidth = 1.25 * s;
+        ctx.beginPath();
+        ctx.moveTo(l.x + 4 * s, py + 26 * s);
+        ctx.lineTo(l.x + 19 * s, py + 16 * s);
+        ctx.stroke();
+        ctx.lineWidth = s;
+      }
     });
     ctx.restore();
   }
@@ -1082,10 +1468,12 @@
       });
       drawMiniMapOverlay(W, H);
       drawCarLabels3D(W, H, proj);
+      drawBroadcastTimingOverlay(W, H);
       drawTcamHudOverlay(W, H, modes);
     } else if (view === "2d") {
       cv3d.style.display = "none";
       drawChase2D(W, H, dt);
+      if (D && D.wet) drawRainOverlay2D(W, H, curT);
     } else {
       cv3d.style.display = "none";
       drawFullMap(W, H);
@@ -1153,11 +1541,120 @@
     rafId = requestAnimationFrame(tick);
   }
 
+  function drawRainOverlay2D(W, H, t) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(186, 230, 253, 0.28)";
+    ctx.lineWidth = Math.max(1, cvDpr * 1.1);
+    const count = 90;
+    for (let i = 0; i < count; i++) {
+      const seed = (i * 9301 + 49297) % 233280;
+      const rx = ((seed / 233280) * W + t * 140 + i * 17) % W;
+      const ry = (((seed * 7) % 233280) / 233280 * H + t * 620 + i * 31) % H;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 5 * cvDpr, ry + 18 * cvDpr);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  const MINI_STATUS = {
+    2048: ["yellow", "Slower", "#e5b92e"], 2049: ["green", "Personal best", "#19ac73"],
+    2051: ["purple", "Session best", "#ae63e8"], 2064: ["pit", "Pit lane", "#8894a6"],
+  };
+
+  function renderMiniSectors() {
+    const panel = document.getElementById("gp_segments");
+    panel.replaceChildren();
+    panel.hidden = !/qualif|shootout/i.test(D.session || "");
+    if (panel.hidden) return;
+
+    function element(tag, cls, text) {
+      const el = document.createElement(tag);
+      el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    }
+
+    const cars = [D.ref, D.other];
+    const counts = [0, 1, 2].map(i => Math.max(...cars.map(c => (c.timing_segments?.[i] || []).length)));
+    panel.append(element("strong", "mini-title", "Mini-sectors"));
+    if (counts.some(Boolean)) {
+      const legend = element("div", "mini-legend");
+      legend.append(element("span", "", "OpenF1 · completed laps"));
+      [...Object.values(MINI_STATUS), ["unknown", "Unavailable"]].forEach(([cls, label]) => {
+        const key = element("span", "mini-key", label);
+        key.prepend(element("i", "mini-cell " + cls));
+        legend.append(key);
+      });
+      panel.append(legend);
+      const grid = element("div", "mini-grid");
+      grid.style.gridTemplateColumns = "3em " + counts.map(n => "minmax(0," + Math.max(1,n) + "fr)").join(" ");
+      grid.append(element("span", ""));
+      counts.forEach((_, i) => {
+        const heading = element("div", "mini-heading", "S" + (i + 1));
+        const times = cars.map(car => car.sectors?.[i]);
+        if (times.every(t => Number.isFinite(t) && t > 0)) {
+          const milliseconds = Math.round(times[0]*1000) - Math.round(times[1]*1000);
+          const winner = milliseconds < 0 ? cars[0] : cars[1];
+          const gap = milliseconds === 0 ? "Even" : winner.code + " −" + (Math.abs(milliseconds)/1000).toFixed(3);
+          heading.append(element("span", "mini-split", gap));
+          heading.title = "Difference in recorded sector times (seconds)";
+        }
+        grid.append(heading);
+      });
+      cars.forEach(car => {
+        const driver = element("b", "mini-driver", car.code);
+        driver.style.borderColor = car.color;
+        grid.append(driver);
+        counts.forEach((n, i) => {
+          const group = element("div", "mini-group");
+          const values = car.timing_segments?.[i] || [];
+          group.style.gridTemplateColumns = "repeat(" + Math.max(n, 1) + ",minmax(0,1fr))";
+          values.forEach((code, j) => {
+            const [cls, label] = MINI_STATUS[code] || ["unknown", "Unavailable"];
+            const cell = element("i", "mini-cell " + cls);
+            cell.title = car.code + " · S" + (i + 1) + " · " + (j + 1) + " · " + label;
+            group.append(cell);
+          });
+          if (!values.length) group.append(element("span", "mini-missing", "—"));
+          group.setAttribute("role", "img");
+          group.setAttribute("aria-label", car.code + " S" + (i+1) + ": " +
+            (values.map(code => MINI_STATUS[code]?.[1] || "Unavailable").join(", ") || "Unavailable"));
+          grid.append(group);
+        });
+      });
+      panel.append(grid);
+    }
+    const segments = D.microsectors || [];
+    if (segments.length) {
+      panel.append(element("div", "mini-legend", "GPS comparison · " + segments.length +
+        " equal distances · driver colour shows who gained · select to replay"));
+      const strip = element("div", "mini-strip");
+      segments.forEach((ms, i) => {
+        const button = element("button", "mini-jump");
+        button.type = "button";
+        button.style.background = segColor(ms.who);
+        const faster = ms.who === "even" ? "Even within 0.004 s" : D[ms.who].code + " faster by " + Math.abs(ms.gain).toFixed(3) + " s";
+        button.title = "M" + (i + 1) + " · " + ms.s0 + "–" + ms.s1 + " m · " + faster;
+        button.setAttribute("aria-label", button.title);
+        button.onclick = function () {
+          curT = ms.ref_start;
+          renderFrame(0, true);
+        };
+        strip.append(button);
+      });
+      panel.append(strip);
+    } else if (!counts.some(Boolean)) {
+      panel.append(element("div", "mini-legend", "Mini-sector timing unavailable for these laps."));
+    }
+  }
+
   function setDuelData(duel, dark) {
     if (destroyed || !duel) return;
     applyTheme(dark !== false);
 
-    const newKey = [duel.motion_version, duel.title, duel.session, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration].join("|");
+    const newKey = [duel.motion_version, duel.title, duel.session, duel.wet ? 1 : 0, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration, duel.ref.lap_number, duel.other.lap_number, duel.ref.part, duel.other.part, JSON.stringify([duel.ref.timing_segments, duel.other.timing_segments, duel.ref.sector_colors, duel.other.sector_colors])].join("|");
     if (newKey === dataKey && D) {
       return;
     }
@@ -1182,7 +1679,16 @@
       mySpan = Math.max(1, y1 - y0);
     }
 
+    renderMiniSectors();
     tMaxEl.textContent = fmt(D.times[D.times.length - 1] || 1);
+    const wetEl = document.getElementById("gp_wet");
+    if (wetEl) {
+      const is2026Plus = !/^20(1\d|2[0-5])\b/.test(D.title || "");
+      wetEl.style.display = D.wet ? "inline-flex" : "none";
+      wetEl.textContent = D.wet && is2026Plus ? "🌧 WET · SM OFF" : "🌧 WET";
+      const baseNote = D.weather_note || "Wet track conditions";
+      wetEl.title = is2026Plus ? baseNote + " · Straight Mode (SM) disabled" : baseNote;
+    }
     [D.ref, D.other].forEach(function (car, i) {
       document.getElementById("gp_dot" + i).style.background = car.color;
       const tyreEl = document.getElementById("gp_tyre" + i);
@@ -1200,11 +1706,13 @@
       identity.textContent = idParts.join(" · ");
       context.replaceChildren(identity);
       if (car.sectors) {
+        const sInfo = sectorTimingInfo(car);
         const sectors = document.createElement("div");
         sectors.className = "lap-sectors";
         car.sectors.forEach(function (value, j) {
           const sector = document.createElement("span");
-          sector.className = "lap-sector";
+          const colStatus = sInfo.colors[j];
+          sector.className = "lap-sector" + (colStatus ? " sec-" + colStatus : "");
           sector.textContent = "S" + (j + 1) + " " + (value == null ? "—" : value.toFixed(3));
           sectors.appendChild(sector);
         });
@@ -1234,9 +1742,17 @@
       jumpsEl.replaceChildren();
       const maxT = D.times[D.times.length - 1] || 1;
       const targets = [{ label: "Start", t: 0 }];
-      const secs = D.ref.sectors || [];
-      if (secs[0] != null) targets.push({ label: "S2", t: Math.max(0, secs[0] - 0.8) });
-      if (secs[0] != null && secs[1] != null) targets.push({ label: "S3", t: Math.max(0, secs[0] + secs[1] - 0.8) });
+      const rCross = sectorTimingInfo(D.ref).cross;
+      const oCross = sectorTimingInfo(D.other).cross;
+      if (rCross[0] != null && oCross[0] != null) {
+        targets.push({ label: "S1 Split", t: Math.max(0, Math.min(rCross[0], oCross[0]) - 0.9), title: "Jump just before Sector 1 split" });
+      }
+      if (rCross[1] != null && oCross[1] != null) {
+        targets.push({ label: "S2 Split", t: Math.max(0, Math.min(rCross[1], oCross[1]) - 0.9), title: "Jump just before Sector 2 split" });
+      }
+      if (rCross[2] != null && oCross[2] != null) {
+        targets.push({ label: "Finish", t: Math.max(0, Math.min(rCross[2], oCross[2]) - 1.1), title: "Jump just before Sector 3 & Finish split" });
+      }
       const zones = (D.zones || []).slice(0, 5);
       zones.forEach(function (z) {
         const tm = Math.max(0, timeForDistance(z.s0 || 0) - 1.0);

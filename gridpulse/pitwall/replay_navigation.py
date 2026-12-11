@@ -3,7 +3,7 @@
 import streamlit as st
 
 PRIMARY = ['Gaps', 'Strategy', 'Tyres', 'Positions']
-SECONDARY = ['Pit stops', 'Pace', 'Radio', 'Messages']
+SECONDARY = ['Pit stops', 'Pace', 'Weather', 'Radio', 'Messages']
 VIEWS = PRIMARY + SECONDARY
 
 

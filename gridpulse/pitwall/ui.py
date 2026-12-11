@@ -71,8 +71,37 @@ def team_logo_badge(team: str, color: str, *, size: int = 44) -> str:
     )
 
 
+def team_logo_plate(team: str, color: str, *, meta: str = "") -> str:
+    """Render a restrained, editorial rectangular constructor plate for the right side of a page header."""
+    uri = team_logo_uri(team)
+    if not uri:
+        return ""
+    meta_html = f'<span class="pl-plate-sub">{html.escape(meta)}</span>' if meta else ""
+    return (
+        f'<div class="pl-team-plate" style="--team:{color}">'
+        f'<span class="pl-plate-mark"><img src="{uri}" alt="{html.escape(team)} logo"></span>'
+        f'<span class="pl-plate-sep"></span>'
+        f'<span class="pl-plate-text"><span class="pl-plate-name">{html.escape(team)}</span>{meta_html}</span>'
+        f'</div>'
+    )
+
+
 def inject_css() -> None:
     styles.inject("pitwall.css")
+
+
+def nav_link(page_path: str, label: str, *, params: dict | None = None, icon: str | None = None,
+             width: str = "content", target=None) -> None:
+    """In-tab navigation via Streamlit's router (no new tab or cold reload), falling back to link_button."""
+    from gridpulse.pitwall.navigation import url
+
+    dest = target if target is not None else st
+    clean = {k: str(v) for k, v in (params or {}).items() if v is not None}
+    page_obj = next((p for p in st.session_state.get("sidebar_pages", []) if p.url_path == page_path), None)
+    if page_obj is not None:
+        dest.page_link(page_obj, label=label, icon=icon, query_params=clean or None, width=width)
+        return
+    dest.link_button(label, url(page_path, **clean), icon=icon, width=width)
 
 
 def sidebar_brand(tagline: str) -> None:
@@ -157,12 +186,17 @@ def loading(title: str, detail: str):
         slot.empty()
 
 
-def header(eyebrow: str, title: str, sub: str = "", title_html: str | None = None) -> None:
-    st.html(
+def header(eyebrow: str, title: str, sub: str = "", title_html: str | None = None,
+           right_html: str | None = None) -> None:
+    main = (
         f'<div class="pl-eyebrow">{html.escape(eyebrow)}</div>'
         f'<h1 class="pl-title">{title_html or html.escape(title)}</h1>'
         + (f'<div class="pl-sub">{html.escape(sub)}</div>' if sub else "")
     )
+    if right_html:
+        st.html(f'<div class="pl-head-row"><div class="pl-head-main">{main}</div>{right_html}</div>')
+        return
+    st.html(main)
 
 
 def stat(key: str, value: str, small: str = "", value_html: str | None = None, tip: str = "") -> str:

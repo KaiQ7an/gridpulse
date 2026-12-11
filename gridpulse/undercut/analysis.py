@@ -27,7 +27,7 @@ STOP_COLUMNS = [
 ]
 
 
-def pit_stops(laps: pd.DataFrame, stationary: pd.DataFrame | None = None) -> pd.DataFrame:
+def pit_stops(laps: pd.DataFrame, stationary: pd.DataFrame | None = None, *, include_loss: bool = True) -> pd.DataFrame:
     """One row per pit stop: in-lap, how long it took, tyres, the time it cost and places lost.
 
     A stop is an in-lap (PitInTime set) followed by an out-lap (PitOutTime set)
@@ -42,12 +42,14 @@ def pit_stops(laps: pd.DataFrame, stationary: pd.DataFrame | None = None) -> pd.
     slow. `PosBefore` and `PosAfter` are the running positions at the end of
     the lap before the in-lap and at the end of the out-lap.
     """
-    times = _lap_times(laps)
-    lap_time = times.diff()  # crossing-to-crossing lap times, s
-    in_pits = laps.assign(InPits=laps["PitInTime"].notna() | laps["PitOutTime"].notna())
-    pit_lap = in_pits.pivot_table(index="LapNumber", columns="Driver", values="InPits", aggfunc="max").reindex(
-        index=times.index, columns=times.columns
-    ).eq(True)  # missing laps count as not in the pits
+    times = lap_time = pit_lap = None
+    if include_loss:
+        times = _lap_times(laps)
+        lap_time = times.diff()  # crossing-to-crossing lap times, s
+        in_pits = laps.assign(InPits=laps["PitInTime"].notna() | laps["PitOutTime"].notna())
+        pit_lap = in_pits.pivot_table(index="LapNumber", columns="Driver", values="InPits", aggfunc="max").reindex(
+            index=times.index, columns=times.columns
+        ).eq(True)  # missing laps count as not in the pits
 
     still = {} if stationary is None or stationary.empty else \
         stationary.set_index(["Driver", "Lap"])["Stationary"].to_dict()
@@ -77,7 +79,7 @@ def pit_stops(laps: pd.DataFrame, stationary: pd.DataFrame | None = None) -> pd.
                     "TyreAge": inlap["TyreLife"],
                     "Status": status,
                     "Neutralised": status in NEUTRALISED,
-                    "Loss": _stop_loss(times, lap_time, pit_lap, driver, int(lap)),
+                    "Loss": _stop_loss(times, lap_time, pit_lap, driver, int(lap)) if include_loss else np.nan,
                     "PosBefore": position.get(lap - 1, np.nan),
                     "PosAfter": position.get(lap + 1, np.nan),
                 }

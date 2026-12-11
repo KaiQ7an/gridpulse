@@ -107,21 +107,22 @@ def pit_table(stops, colors: dict[str, str], lap: int) -> None:
     st.html(f'<div class="pl-pits-wrap">{head}<div class="pl-pits">{"".join(rows)}</div></div>')
 
 
-def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_urls=None, selected=()) -> None:
-    """Qualifying classification: Q1/Q2/Q3 times (fastest of each part in purple), gap to pole, and the
-    ideal lap from each driver's best sectors with what was left on the table; dashed lines mark the
-    knockouts."""
+def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_urls=None, selected=(),
+                sprint: bool = False) -> None:
+    """Qualifying classification: Q1/Q2/Q3 (or SQ1/SQ2/SQ3) times, gap to pole, and ideal lap."""
     names = names or {}
+    prefix = "SQ" if sprint else "Q"
     best = {q: results[q].min() for q in ("Q1", "Q2", "Q3")}
     pole = results["Q3"].min() if results["Q3"].notna().any() else results[["Q1", "Q2", "Q3"]].min().min()
     ideal = ideal.set_index("Driver") if len(ideal) else ideal
-    head = ('<div class="pl-q head"><span class="num">Pos</span><span>Driver</span><span class="num">Q1</span>'
-            '<span class="num">Q2</span><span class="num">Q3</span><span class="num">Gap</span>'
+    head = (f'<div class="pl-q head"><span class="num">Pos</span><span>Driver</span><span class="num">{prefix}1</span>'
+            f'<span class="num">{prefix}2</span><span class="num">{prefix}3</span><span class="num">Gap</span>'
             '<span class="num ideal">Ideal lap</span></div>')
     rows, group = [], ""
     for r in results.itertuples():
         if r.Out != group:
-            rows.append(f'<div class="pl-qcut">Out in {r.Out}</div>')
+            out_lbl = f"{prefix}{r.Out[1:]}" if r.Out.startswith("Q") else r.Out
+            rows.append(f'<div class="pl-qcut">Out in {out_lbl}</div>')
             group = r.Out
         cells = []
         for q in ("Q1", "Q2", "Q3"):
@@ -230,13 +231,17 @@ def team_h2h_bars(drivers, battles, color: str, alt_color: str) -> None:
 
 
 def team_weekend_log(season, team: str, main_drivers: list[str], year: int) -> None:
-    """Round-by-round team scorecard with Q→R context and direct Replay, Qualifying and Onboard links."""
+    """Round-by-round team scorecard with Q→R, Sprint finish, GP+Sprint points split, and direct links."""
     if season.rounds.empty or not main_drivers:
         return
     team_res = season.results[season.results["Team"] == team]
     gp = team_res[team_res["Kind"] == "R"]
+    sp = team_res[team_res["Kind"] == "S"]
     quali = season.quali[season.quali["Team"] == team] if not season.quali.empty else pd.DataFrame()
-    pts_by_rnd = team_res.groupby("Round")["Points"].sum()
+    gp_pts_by_rnd = gp.groupby("Round")["Points"].sum()
+    sp_pts_by_rnd = sp.groupby("Round")["Points"].sum()
+    sprint_rounds = set(season.rounds.loc[season.rounds["Sprint"], "Round"].astype(int)) if "Sprint" in season.rounds else set()
+    sprint_rounds |= set(season.results.loc[season.results["Kind"] == "S", "Round"].astype(int))
     d1 = main_drivers[0]
     d2 = main_drivers[1] if len(main_drivers) > 1 else None
     head = (
@@ -248,11 +253,14 @@ def team_weekend_log(season, team: str, main_drivers: list[str], year: int) -> N
     rows_out = []
     for rnd_row in season.rounds.sort_values("Round", ascending=False).itertuples():
         rnd = int(rnd_row.Round)
-        ev = html.escape(str(rnd_row.Location))
+        is_sprint = rnd in sprint_rounds
+        ev = html.escape(str(rnd_row.Location)) + (' <span class="pl-sp-tag">SPRINT</span>' if is_sprint else "")
         sub = gp[gp["Round"] == rnd].set_index("Driver")
+        sp_sub = sp[sp["Round"] == rnd].set_index("Driver") if not sp.empty else pd.DataFrame()
         qsub = quali[quali["Round"] == rnd].set_index("Driver") if not quali.empty else pd.DataFrame()
 
-        def cell_for(frame: pd.DataFrame, qframe: pd.DataFrame, code: str | None) -> str:
+        def cell_for(frame: pd.DataFrame, sframe: pd.DataFrame, qframe: pd.DataFrame,
+                     code: str | None, has_sprint: bool) -> str:
             if not code or code not in frame.index:
                 return '<span class="num"><span class="pl-pos none">–</span></span>'
             r = frame.loc[code]
@@ -265,20 +273,41 @@ def team_weekend_log(season, team: str, main_drivers: list[str], year: int) -> N
                     qr = qr.iloc[0]
                 if pd.notna(qr["Position"]):
                     q_html = f'<span class="muted q-mini">Q{int(qr["Position"])}→</span>'
-            return f'<span class="num">{q_html}{position_cell(r["Position"], bool(r["Classified"]), bool(r["Dsq"]))}</span>'
+            sp_html = ""
+            if has_sprint and not sframe.empty and code in sframe.index:
+                sr = sframe.loc[code]
+                if isinstance(sr, pd.DataFrame):
+                    sr = sr.iloc[0]
+                s_lbl = "DSQ" if bool(sr["Dsq"]) else (f"S{int(sr['Position'])}" if bool(sr["Classified"]) and pd.notna(sr["Position"]) else "SDNF")
+                s_pts = float(sr["Points"]) if pd.notna(sr["Points"]) else 0.0
+                s_cls = "pl-sp-mini pts" if s_pts > 0 else "pl-sp-mini"
+                sp_html = f'<span class="{s_cls}" title="Sprint: {s_lbl} ({s_pts:g} pts)">{s_lbl}</span>'
+            return f'<span class="num">{q_html}{position_cell(r["Position"], bool(r["Classified"]), bool(r["Dsq"]))}{sp_html}</span>'
 
-        tpts = float(pts_by_rnd.get(rnd, 0.0))
-        pts_txt = f"{tpts:g}" if tpts else '<span class="muted">0</span>'
+        gpts = float(gp_pts_by_rnd.get(rnd, 0.0))
+        spts = float(sp_pts_by_rnd.get(rnd, 0.0))
+        tpts = gpts + spts
+        if spts > 0:
+            pts_html = (f'<span class="num" title="GP {gpts:g} + Sprint {spts:g} = {tpts:g} pts">'
+                        f'<b>{tpts:g}</b><span class="pl-pts-sub">{gpts:g}+{spts:g}</span></span>')
+        elif tpts:
+            pts_html = f'<span class="num"><b>{tpts:g}</b></span>'
+        else:
+            pts_html = '<span class="num"><span class="muted">0</span></span>'
         drv_param = f"{d1},{d2}" if d2 else d1
         links = (
-            f'<a href="./?year={year}&round={rnd}&drivers={drv_param}" target="_self">Race</a> · '
-            f'<a href="./qualifying?year={year}&round={rnd}&drivers={drv_param}" target="_self">Quali</a>'
+            f'<a href="./?year={year}&round={rnd}&drivers={drv_param}" target="_self">Race</a>'
+            + (f' · <a href="./?year={year}&round={rnd}&session=sprint&drivers={drv_param}" target="_self">Sprint</a>'
+               if is_sprint else "")
+            + f' · <a href="./qualifying?year={year}&round={rnd}&drivers={drv_param}" target="_self">Quali</a>'
+            + (f' · <a href="./qualifying?year={year}&round={rnd}&session=SQ&drivers={drv_param}" target="_self">SQ</a>'
+               if is_sprint else "")
             + (f' · <a href="./onboard?year={year}&round={rnd}&session=Q&drivers={drv_param}" target="_self">Onboard</a>'
                if d2 else "")
         )
         rows_out.append(
             f'<div class="pl-tlog"><span class="muted">R{rnd}</span><span>{ev}</span>'
-            f'{cell_for(sub, qsub, d1)}{cell_for(sub, qsub, d2)}<span class="num"><b>{pts_txt}</b></span>'
+            f'{cell_for(sub, sp_sub, qsub, d1, is_sprint)}{cell_for(sub, sp_sub, qsub, d2, is_sprint)}{pts_html}'
             f'<span class="num links">{links}</span></div>'
         )
     st.html('<div class="pl-tlog-wrap">' + head + "".join(rows_out) + "</div>")
@@ -299,9 +328,11 @@ def position_cell(position, classified: bool = True, dsq: bool = False, pole: bo
 
 
 def driver_results_table(rows, year: int, *, driver: str | None = None) -> None:
-    """A driver's season: one row per Grand Prix with grid, finish, points and qualifying; each race
-    links to its replay."""
-    sprints = "Sprint" in rows and rows["Sprint"].notna().any()
+    """A driver's season: one row per Grand Prix with grid, finish, sprint, GP+Sprint points and qualifying;
+    each race and sprint links directly to its replay."""
+    sprints = ("Sprint" in rows and rows["Sprint"].notna().any()) or (
+        "HasSprint" in rows and rows["HasSprint"].any()
+    )
     cls = "pl-res sprints" if sprints else "pl-res"
     head = (f'<div class="{cls} head"><span>Rd</span><span>Grand Prix</span><span class="num">Quali</span>'
             '<span class="num">Grid</span><span class="num">Finish</span>'
@@ -310,34 +341,56 @@ def driver_results_table(rows, year: int, *, driver: str | None = None) -> None:
     for r in rows.itertuples():
         grid = "" if pd.isna(r.Grid) else ('<span class="muted">pit</span>' if r.Grid <= 0 else int(r.Grid))
         quali = "" if pd.isna(r.Quali) else int(r.Quali)
-        points = f"{r.Points:g}" if r.Points else '<span class="muted">0</span>'
-        sprint = "" if not sprints or pd.isna(r.Sprint) else int(r.Sprint)
+        has_sp = bool(getattr(r, "HasSprint", False)) or pd.notna(getattr(r, "Sprint", float("nan")))
+        gpts = float(getattr(r, "GpPoints", r.Points))
+        spts = float(getattr(r, "SprintPoints", 0.0))
+        if spts > 0:
+            points = (f'<span title="GP {gpts:g} + Sprint {spts:g} = {r.Points:g} pts">'
+                      f'<b>{r.Points:g}</b><span class="pl-pts-sub">{gpts:g}+{spts:g}</span></span>')
+        elif r.Points:
+            points = f"<b>{r.Points:g}</b>"
+        else:
+            points = '<span class="muted">0</span>'
+        sprint_cell = ""
+        if sprints and has_sp:
+            sp_classified = bool(getattr(r, "SprintClassified", pd.notna(r.Sprint)))
+            sp_dsq = bool(getattr(r, "SprintDsq", False))
+            sp_badge = position_cell(r.Sprint, sp_classified, sp_dsq, points_from=8)
+            sp_href = f'./?year={year}&round={r.Round}&session=sprint{"&drivers=" + driver if driver else ""}'
+            sprint_cell = f'<a href="{sp_href}" target="_self" title="Open Sprint replay">{sp_badge}</a>'
+        sp_tag = ' <span class="pl-sp-tag">SPRINT</span>' if has_sp else ""
         out.append(
             f'<div class="{cls}"><span class="muted">{r.Round}</span>'
             f'<span><a href="./?year={year}&round={r.Round}{"&drivers=" + driver if driver else ""}" '
-            f'target="_self">{html.escape(r.Event)}</a></span>'
+            f'target="_self">{html.escape(r.Event)}</a>{sp_tag}</span>'
             f'<span class="num">{quali}</span><span class="num">{grid}</span>'
             f'<span class="num">{position_cell(r.Position, r.Classified, r.Dsq, r.Pole, r.Fastest)}</span>'
-            + (f'<span class="num">{sprint}</span>' if sprints else "") + f'<span class="num">{points}</span></div>'
+            + (f'<span class="num">{sprint_cell}</span>' if sprints else "") + f'<span class="num">{points}</span></div>'
         )
     st.html(f"{head}{''.join(out)}")
 
 
-def standings_table(table, colors: dict[str, str], year: int) -> None:
-    """The drivers' championship: position, driver (opening their Drivers page), team, wins, points and
-    the gap to the leader."""
+def standings_table(table, colors: dict[str, str], year: int, *, show_sprint_split: bool = True) -> None:
+    """The drivers' championship: position, driver (opening their Drivers page), team, wins, points (with
+    optional GP+Sprint split tooltip) and the gap to the leader."""
     lead = table["Points"].iloc[0] if len(table) else 0
+    has_split = show_sprint_split and "SprintPoints" in table and table["SprintPoints"].gt(0).any()
     head = ('<div class="pl-std head"><span>Pos</span><span>Driver</span><span class="num">Wins</span>'
             '<span class="num">Points</span><span class="num">Gap</span></div>')
     rows = []
     for i, r in enumerate(table.itertuples(), start=1):
         gap = "" if i == 1 else f"-{lead - r.Points:g}"
+        sp = float(getattr(r, "SprintPoints", 0.0)) if has_split else 0.0
+        gp_p = float(getattr(r, "GpPoints", r.Points - sp)) if has_split else float(r.Points)
+        pts_title = f' title="GP {gp_p:g} + Sprint {sp:g} = {r.Points:g} pts"' if has_split and sp > 0 else ""
+        pts_sub = f'<span class="pl-pts-sub">+{sp:g}S</span>' if has_split and sp > 0 else ""
         rows.append(
             f'<div class="pl-std"><span class="muted">{i}</span>'
             f'<span>{driver_dot(colors.get(r.Team, "#888888"))}'
             f'<a href="./drivers?year={year}&driver={r.Driver}" target="_self">{html.escape(r.FullName)}</a>'
             f'<span class="team">{html.escape(r.Team)}</span></span>'
-            f'<span class="num">{r.Wins or ""}</span><span class="num"><b>{r.Points:g}</b></span>'
+            f'<span class="num">{r.Wins or ""}</span>'
+            f'<span class="num"{pts_title}><b>{r.Points:g}</b>{pts_sub}</span>'
             f'<span class="num muted">{gap}</span></div>'
         )
     st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
@@ -345,11 +398,15 @@ def standings_table(table, colors: dict[str, str], year: int) -> None:
 
 def results_matrix(results, table, rounds, poles, fastest, colors: dict[str, str], year: int) -> None:
     """Every Grand Prix finish in one grid: drivers down the side in championship order, rounds across
-    (each opening its replay), points at the end."""
+    (each opening its replay, with S marks for Sprint weekends), points at the end."""
     gp = results[results["Kind"] == "R"].set_index(["Driver", "Round"])
+    sprint_rounds = set(rounds.loc[rounds["Sprint"], "Round"].astype(int)) if "Sprint" in rounds else set()
+    sprint_rounds |= set(results.loc[results["Kind"] == "S", "Round"].astype(int))
     events = dict(zip(rounds["Round"], rounds["Event"]))
     head = '<th class="who"></th>' + "".join(
-        f'<th><a href="./?year={year}&round={r}" target="_self" title="{html.escape(events[r])}">{r}</a></th>'
+        f'<th><a href="./?year={year}&round={r}" target="_self" '
+        f'title="{html.escape(events[r]) + (" · Sprint weekend" if int(r) in sprint_rounds else "")}">'
+        f'{r}{"<span class=sp-dot>S</span>" if int(r) in sprint_rounds else ""}</a></th>'
         for r in rounds["Round"]) + '<th class="pts">Pts</th>'
     body = []
     for d in table.itertuples():
@@ -372,7 +429,7 @@ def results_matrix(results, table, rounds, poles, fastest, colors: dict[str, str
 
 
 def round_winners_table(winners, results, colors: dict[str, str], year: int) -> None:
-    """Round by round: pole, winner, fastest lap and the sprint winner, each Grand Prix opening its replay."""
+    """Round by round: pole, winner, fastest lap and the sprint winner (opening the Sprint replay)."""
     team = results.drop_duplicates(["Round", "Driver"]).set_index(["Round", "Driver"])["Team"]
 
     def who(rnd, driver) -> str:
@@ -386,12 +443,19 @@ def round_winners_table(winners, results, colors: dict[str, str], year: int) -> 
     rows = []
     for w in winners.itertuples():
         event = html.escape(w.Event.replace(" Grand Prix", ""))
+        sp_html = ""
+        if w.Sprint:
+            if isinstance(w.SprintWinner, str):
+                sp_html = (f'<a href="./?year={year}&round={w.Round}&session=sprint" target="_self" '
+                           f'title="Open Sprint replay">{who(w.Round, w.SprintWinner)}</a>')
+            else:
+                sp_html = '<span class="muted">–</span>'
         rows.append(
             f'<div class="pl-rw"><span class="muted">{w.Round}</span>'
             f'<span><a href="./?year={year}&round={w.Round}" target="_self">{event}</a></span>'
             f"<span>{who(w.Round, w.Pole)}</span><span><b>{who(w.Round, w.Winner)}</b></span>"
             f"<span>{who(w.Round, w.Fastest)}</span>"
-            f"<span>{who(w.Round, w.SprintWinner) if w.Sprint else ''}</span></div>"
+            f"<span>{sp_html}</span></div>"
         )
     st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
 

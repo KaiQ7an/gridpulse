@@ -164,6 +164,97 @@ def lap_part(q: QualiData, driver: str, lap_number: int, duration: float) -> str
     return matches[0] if len(matches) == 1 else None
 
 
+def stage_lap_number(q: QualiData, driver: str, stage: str) -> int | None:
+    """Resolve a driver's fastest valid lap number in a specific qualifying stage ('Q1', 'Q2', or 'Q3')."""
+    if stage not in PARTS:
+        return None
+    valid = q.laps[(q.laps["Driver"] == driver) & (~q.laps["Deleted"])].dropna(subset=["LapTime", "LapNumber"])
+    if valid.empty:
+        return None
+    rows = q.results[q.results["Driver"] == driver]
+    official = float(rows.iloc[0][stage]) if not rows.empty and stage in rows and pd.notna(rows.iloc[0][stage]) else None
+    if "Part" in valid and valid["Part"].eq(stage).any():
+        in_stage = valid[valid["Part"] == stage]
+        if official is not None:
+            exact = in_stage[(in_stage["LapTime"] - official).abs() < 0.002]
+            if not exact.empty:
+                return int(exact.iloc[0]["LapNumber"])
+        return int(in_stage.loc[in_stage["LapTime"].idxmin(), "LapNumber"])
+    if official is not None:
+        exact = valid[(valid["LapTime"] - official).abs() < 0.002]
+        if not exact.empty:
+            return int(exact.iloc[0]["LapNumber"])
+    return None
+
+
+def shared_stages(q: QualiData, a: str, b: str) -> list[str]:
+    """Qualifying stages both drivers have a resolvable timed lap in, highest stage first (Q3 -> Q2 -> Q1)."""
+    return [p for p in ("Q3", "Q2", "Q1")
+            if stage_lap_number(q, a, p) is not None and stage_lap_number(q, b, p) is not None]
+
+
+def load_quali_weather(q: QualiData, kind: str) -> pd.DataFrame:
+    """Session weather timeline (Minute, TrackTemp, AirTemp, Humidity, Pressure, WindSpeed, WindDirection, Rainfall)
+    from OpenF1's cached weather endpoint, aligned to the qualifying session clock."""
+    cols = ["Minute", "TrackTemp", "AirTemp", "Humidity", "Pressure", "WindSpeed", "WindDirection", "Rainfall"]
+    if snapshots.offline() or q.year < openf1.FIRST_SEASON:
+        return pd.DataFrame(columns=cols)
+    try:
+        day = pd.Timestamp(q.date).date()
+        wanted = {session_name(q.year, kind), SESSIONS[kind]}
+        sessions = openf1.get("sessions", year=q.year)
+        match = next(
+            (r for r in sessions if r.get("session_name") in wanted
+             and pd.Timestamp(r["date_start"]).date() == day and not r.get("is_cancelled")),
+            None,
+        )
+        if match is None:
+            return pd.DataFrame(columns=cols)
+        rows = openf1.get("weather", session_key=match["session_key"])
+        if not rows:
+            return pd.DataFrame(columns=cols)
+        w = pd.DataFrame(rows)
+        t0 = pd.Timestamp(match["date_start"]).tz_convert(None) if pd.Timestamp(match["date_start"]).tzinfo else pd.Timestamp(match["date_start"])
+        ts = pd.to_datetime(w["date"], utc=True, format="ISO8601").dt.tz_convert(None)
+        out = pd.DataFrame({
+            "Minute": (ts - t0).dt.total_seconds() / 60.0,
+            "TrackTemp": pd.to_numeric(w.get("track_temperature"), errors="coerce"),
+            "AirTemp": pd.to_numeric(w.get("air_temperature"), errors="coerce"),
+            "Humidity": pd.to_numeric(w.get("humidity"), errors="coerce"),
+            "Pressure": pd.to_numeric(w.get("pressure"), errors="coerce"),
+            "WindSpeed": pd.to_numeric(w.get("wind_speed"), errors="coerce"),
+            "WindDirection": pd.to_numeric(w.get("wind_direction"), errors="coerce"),
+            "Rainfall": w.get("rainfall", 0).fillna(0).astype(float).gt(0),
+        })
+        return out[out["Minute"] >= -10.0].sort_values("Minute").reset_index(drop=True)
+    except Exception:
+        return pd.DataFrame(columns=cols)
+
+
+def wet_quali_stages(weather: pd.DataFrame, phase_windows: list[dict], *,
+                     sprint: bool = False, laps: pd.DataFrame | None = None) -> list[str]:
+    """Qualifying stages (Q1/Q2/Q3 or SQ1/SQ2/SQ3) during which the track rain sensor was active."""
+    if weather is None or weather.empty or "Rainfall" not in weather or not weather["Rainfall"].any():
+        return []
+    wet_mins = weather.loc[weather["Rainfall"].astype(bool), "Minute"]
+    found: list[str] = []
+    prefix = "SQ" if sprint else "Q"
+    windows = list(phase_windows or [])
+    if not windows and laps is not None and not laps.empty and {"Minute", "Part"} <= set(laps.columns):
+        for p in ("Q1", "Q2", "Q3"):
+            sub = laps.loc[laps["Part"] == p, "Minute"].dropna()
+            if not sub.empty:
+                windows.append({"part": p, "start": float(sub.min()) - 2.0, "end": float(sub.max()) + 1.0})
+    for win in windows:
+        part = str(win.get("part", ""))
+        if not part:
+            continue
+        lbl = f"{prefix}{part[1:]}" if part.startswith("Q") else part
+        if lbl not in found and ((wet_mins >= win["start"] - 1.0) & (wet_mins <= win["end"] + 1.0)).any():
+            found.append(lbl)
+    return found
+
+
 def eliminated_in(results: pd.DataFrame) -> pd.Series:
     """Which part each driver went out in: "Q1", "Q2", or "" for those who made Q3.
 
@@ -226,6 +317,7 @@ def _from_fastf1(year: int, round_number: int, kind: str) -> QualiData:
         "Minute": _seconds(laps["Time"]) / 60,
         "Deleted": laps["Deleted"].eq(True),
         "Compound": laps["Compound"],
+        **{c: laps[c] for c in ("IsAccurate", "PitInTime", "PitOutTime", "TrackStatus") if c in laps},
     }).reset_index(drop=True)
     try:
         status = session.session_status

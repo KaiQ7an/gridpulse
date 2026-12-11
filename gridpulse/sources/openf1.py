@@ -25,6 +25,14 @@ FIRST_SEASON = 2023  # OpenF1 has data from the 2023 season on
 HEADERS = {"User-Agent": "GridPulse/0.1 (+https://github.com/KaiQ7an/gridpulse)"}
 CACHE = CACHE_DIR / "openf1"
 _last_call = 0.0
+_DEFAULT_GET = requests.get
+_HTTP = requests.Session()
+
+
+def _http_get(url: str, **kwargs):
+    """Reuse TCP/TLS connections via Session unless a test monkeypatched requests.get."""
+    getter = _HTTP.get if requests.get is _DEFAULT_GET else requests.get
+    return getter(url, **kwargs)
 
 
 class OpenF1Error(RuntimeError):
@@ -51,7 +59,7 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str |
             time.sleep(wait)
         _last_call = time.monotonic()
         try:
-            resp = requests.get(API + endpoint, params=params, headers=headers, timeout=30)
+            resp = _http_get(API + endpoint, params=params, headers=headers, timeout=30)
         except requests.RequestException as exc:
             raise OpenF1Error(f"couldn't reach OpenF1 ({exc.__class__.__name__})") from None
         if resp.status_code == 429:  # rate limited: back off and retry
@@ -811,8 +819,8 @@ def _circuit(circuit_key: int, year: int) -> dict:
     path = CACHE / "circuits" / f"{circuit_key}_{year}.json"
     if path.exists():
         return json.loads(path.read_text())
-    resp = requests.get(f"https://api.multiviewer.app/api/v1/circuits/{circuit_key}/{year}", headers=HEADERS,
-                        timeout=20)
+    resp = _http_get(f"https://api.multiviewer.app/api/v1/circuits/{circuit_key}/{year}", headers=HEADERS,
+                     timeout=20)
     resp.raise_for_status()
     data = resp.json()
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -16,7 +16,7 @@ VERSION = 1
 STORAGE = 'gridpulse.preferences.v1'
 SLUG = re.compile(r'[a-zA-Z0-9-]{1,80}\Z')
 PIN = re.compile(r'(?:f1|dtm)-20[0-9]{2}-[0-9]{1,2}\Z')
-VIEWS = {'Gaps', 'Strategy', 'Tyres', 'Positions', 'Pit stops', 'Pace', 'Radio', 'Messages'}
+VIEWS = {'Gaps', 'Strategy', 'Tyres', 'Positions', 'Pit stops', 'Pace', 'Weather', 'Radio', 'Messages'}
 
 
 def integer(value, low, high):

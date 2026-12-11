@@ -132,3 +132,33 @@ def test_fastf1_stage_windows_use_the_same_elapsed_clock_as_laps(monkeypatch):
     q = data._from_fastf1(2026, 1, "Q")
     assert q.phase_windows[0]["start"] == 45
     assert q.laps.Part.iloc[0] == "Q2"
+
+
+def test_stage_lap_number_prefers_shared_q3_even_when_q2_was_faster():
+    from gridpulse.quali.data import shared_stages, stage_lap_number
+
+    q = QualiData(
+        name="2026 São Paulo", event_name="São Paulo Grand Prix", session_name="Qualifying",
+        year=2026, round_number=20, location="São Paulo", date=pd.Timestamp("2026-11-08"),
+        source="OpenF1",
+        results=pd.DataFrame({
+            "Position": [1, 2, 11], "Driver": ["NOR", "RUS", "HAM"], "Team": ["McLaren", "Mercedes", "Ferrari"],
+            "Q1": [90.939, 91.206, 91.666], "Q2": [89.207, 86.745, 90.001], "Q3": [87.470, 87.674, float("nan")],
+            "Out": ["", "", "Q2"],
+        }),
+        laps=pd.DataFrame({
+            "Driver": ["NOR", "NOR", "NOR", "RUS", "RUS", "RUS", "HAM", "HAM"],
+            "LapNumber": [10, 19, 23, 9, 18, 21, 8, 17],
+            "LapTime": [90.939, 89.207, 87.470, 91.206, 86.745, 87.674, 91.666, 90.001],
+            "S1": [22.0] * 8, "S2": [45.0] * 8, "S3": [20.0] * 8,
+            "Minute": [15, 35, 58, 14, 36, 57, 15, 34],
+            "Deleted": [False] * 8, "Compound": ["SOFT"] * 8,
+            "Part": ["Q1", "Q2", "Q3", "Q1", "Q2", "Q3", "Q1", "Q2"],
+        }),
+        team_colors={"NOR": "#FF8000", "RUS": "#00D7B6", "HAM": "#ED1131"},
+    )
+    assert shared_stages(q, "NOR", "RUS") == ["Q3", "Q2", "Q1"]
+    assert shared_stages(q, "NOR", "HAM") == ["Q2", "Q1"]
+    assert stage_lap_number(q, "NOR", "Q3") == 23
+    assert stage_lap_number(q, "RUS", "Q3") == 21  # Q3 lap, not the faster Q2 lap 18
+    assert stage_lap_number(q, "RUS", "Q2") == 18

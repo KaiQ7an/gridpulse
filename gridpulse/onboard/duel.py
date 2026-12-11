@@ -340,7 +340,7 @@ def _track_advantage_zones(ref_tel: pd.DataFrame, other_tel: pd.DataFrame, s_gri
         i1 = int(np.clip(np.searchsorted(track_m, s1, side="right"), i0 + 1, n_pts - 1))
         who = "even" if abs(gain) < 0.004 else ("ref" if gain > 0 else "other")
         microsectors.append({"i0": i0, "i1": i1, "s0": round(s0, 1), "s1": round(s1, 1),
-                             "who": who, "gain": round(gain, 3)})
+                             "who": who, "gain": round(gain, 3), "ref_start": round(float(np.interp(s0, aligned.Distance, aligned.RefTime)), 3)})
 
     # Group adjacent micro-sectors with the same advantage owner (capped so long stretches still name features).
     runs: list[list[dict]] = []
@@ -429,8 +429,89 @@ def _track_advantage_zones(ref_tel: pd.DataFrame, other_tel: pd.DataFrame, s_gri
     return microsectors, picked
 
 
+def sector_benchmarks_from_laps(laps: pd.DataFrame | None, ref_driver: str, other_driver: str, *,
+                                part: str | None = None) -> dict | None:
+    """Compute official F1 session/stage fastest (Purple) and driver personal-best (Green/Yellow) sector benchmarks."""
+    if laps is None or laps.empty:
+        return None
+    drv_col = "Driver" if "Driver" in laps.columns else ("name_acronym" if "name_acronym" in laps.columns else None)
+    if drv_col is None:
+        return None
+    df = laps.copy()
+    if "Deleted" in df.columns:
+        df = df[~df["Deleted"].fillna(False).astype(bool)]
+    if df.empty:
+        return None
+
+    sec_cols: list[pd.Series] = []
+    for idx in (1, 2, 3):
+        if f"S{idx}" in df.columns:
+            s = pd.to_numeric(df[f"S{idx}"], errors="coerce")
+        elif f"Sector{idx}Time" in df.columns:
+            s = pd.to_timedelta(df[f"Sector{idx}Time"], errors="coerce").dt.total_seconds()
+        elif f"duration_sector_{idx}" in df.columns:
+            s = pd.to_numeric(df[f"duration_sector_{idx}"], errors="coerce")
+        else:
+            return None
+        sec_cols.append(s.where(s > 1.0))
+    work = pd.DataFrame({"Driver": df[drv_col].astype(str), "S1": sec_cols[0], "S2": sec_cols[1], "S3": sec_cols[2]})
+    if "Part" in df.columns:
+        work["Part"] = df["Part"]
+
+    norm_part = f"Q{part[-1]}" if part and part.upper() in ("Q1", "Q2", "Q3", "SQ1", "SQ2", "SQ3") else None
+    if norm_part:
+        if "Part" not in work:
+            return None
+        work = work[work["Part"].isin([norm_part, "S" + norm_part])]
+    if work.empty:
+        return None
+
+    def best(rows):
+        return [float(rows[col].min()) if rows[col].notna().any() else None for col in ("S1", "S2", "S3")]
+
+    overall_best = best(work)
+    def driver_pb(code):
+        return best(work[work["Driver"] == code])
+
+    return {
+        "overall_best": overall_best,
+        "ref_pb": driver_pb(ref_driver),
+        "other_pb": driver_pb(other_driver),
+        "scope": norm_part or "session",
+    }
+
+
+def _classify_sector_colors(ref_secs: list[float | None], other_secs: list[float | None],
+                            benchmarks: dict | None = None) -> tuple[list[str | None], list[str | None]]:
+    """Assign official F1 'purple', 'green', or 'yellow' status to each driver's three sectors."""
+    overall = (benchmarks or {}).get("overall_best") or [None, None, None]
+    ref_pb = (benchmarks or {}).get("ref_pb") or [None, None, None]
+    oth_pb = (benchmarks or {}).get("other_pb") or [None, None, None]
+
+    def pick(own: list[float | None], pbs: list[float | None]) -> list[str | None]:
+        colors: list[str | None] = []
+        for j in range(3):
+            v = own[j] if j < len(own) else None
+            if v is None:
+                colors.append(None)
+                continue
+            ov = overall[j] if j < len(overall) else None
+            pb = pbs[j] if j < len(pbs) else None
+            if ov is not None and round(v, 3) == round(ov, 3):
+                colors.append("purple")
+            elif pb is not None:
+                colors.append("green" if round(v, 3) <= round(pb, 3) else "yellow")
+            else:
+                colors.append(None)
+        return colors
+
+    return pick(ref_secs, ref_pb), pick(other_secs, oth_pb)
+
+
 def build_track_duel(data: OnboardData, *, n_frames: int = 320,
-                     display_names: tuple[str, str] | None = None) -> dict | None:
+                     display_names: tuple[str, str] | None = None,
+                     wet: bool = False, weather_note: str = "",
+                     sector_benchmarks: dict | None = None) -> dict | None:
     """Build normalized keyframes and 3D metric chase coordinates for a two-car track duel."""
     ok_ref, cav_ref = _lap_health(data.ref)
     ok_other, cav_other = _lap_health(data.other)
@@ -589,8 +670,13 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     else:
         microsectors, zones = [], []
 
+    ref_secs = [None if pd.isna(v) else round(v.total_seconds(), 3) for v in data.ref.sectors]
+    other_secs = [None if pd.isna(v) else round(v.total_seconds(), 3) for v in data.other.sectors]
+    ref_sec_colors, other_sec_colors = _classify_sector_colors(ref_secs, other_secs, sector_benchmarks)
+
     def pack(lap: DriverLap, sample: dict, line: dict, px: np.ndarray, py: np.ndarray,
-             mx: np.ndarray, my: np.ndarray, mz: np.ndarray, color: str, dash: str, label: str) -> dict:
+             mx: np.ndarray, my: np.ndarray, mz: np.ndarray, color: str, dash: str, label: str,
+             secs: list[float | None], sec_colors: list[str | None]) -> dict:
         comp = str(lap.compound or "SOFT").upper()
         lx, ly = to_metres(line["x"], line["y"])
         return {
@@ -603,7 +689,9 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
             "dashed": dash == "dash",
             "duration": round(sample["duration"], 3),
             "lap_number": int(lap.lap_number),
-            "sectors": [None if pd.isna(v) else round(v.total_seconds(), 3) for v in lap.sectors],
+            "sectors": secs,
+            "sector_colors": sec_colors,
+            "timing_segments": getattr(lap, "timing_segments", ()),
             "x": px.tolist(),
             "y": py.tolist(),
             "mx": mx.tolist(),
@@ -629,10 +717,17 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
         }
 
     names = display_names or data.labels
+    wet_tyres = any(str(getattr(lap, "compound", "")).upper() in ("INTERMEDIATE", "WET")
+                    for lap in (data.ref, data.other))
+    is_wet = bool(wet or wet_tyres)
+    note = weather_note or ("Wet / Intermediate tyres fitted" if wet_tyres else "")
     return {
         "title": data.name,
-        "motion_version": 25,
+        "motion_version": 32,
         "session": data.session_name,
+        "wet": is_wet,
+        "weather_note": note,
+        "sector_best": (sector_benchmarks or {}).get("overall_best"),
         "lap_m": round(lap_m, 2),
         "times": np.round(times, 3).tolist(),
         "gaps": gaps.tolist(),
@@ -643,8 +738,10 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
         "microsectors": microsectors,
         "zones": zones,
         "caveats": caveats,
-        "ref": pack(data.ref, ref_s, ref_line, rx_n, ry_n, rmx, rmy, rmz, data.colors[0], data.dashes[0], names[0]),
-        "other": pack(data.other, other_s, other_line, ox_n, oy_n, omx, omy, omz, data.colors[1], data.dashes[1], names[1]),
+        "ref": pack(data.ref, ref_s, ref_line, rx_n, ry_n, rmx, rmy, rmz, data.colors[0], data.dashes[0], names[0],
+                    ref_secs, ref_sec_colors),
+        "other": pack(data.other, other_s, other_line, ox_n, oy_n, omx, omy, omz, data.colors[1], data.dashes[1], names[1],
+                      other_secs, other_sec_colors),
     }
 
 
@@ -658,7 +755,7 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
                                 f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
                                 f'<script>\n{read_asset("three.min.js")}\n</script>')
     for name in ("GLTFLoader.js", "motion.js", "chase3d.js", "player.js"):
-        html_src = html_src.replace(f'<script src="./{name}?v=motion25"></script>',
+        html_src = html_src.replace(f'<script src="./{name}?v=motion32"></script>',
                                     f'<script>\n{read_asset(name)}\n</script>')
     return html_src
 

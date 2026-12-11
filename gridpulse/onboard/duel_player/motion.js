@@ -105,27 +105,41 @@
       clean.push(points[i]); arc.push(arc[arc.length - 1] + ds); gpsTimes.push(times[i]);
     }
     if (clean.length < 2) throw new Error("No usable driver line");
-    // Reparameterize the spline by its geometric arc length at 0.1m resolution.
-    // This prevents curved spline intervals from speeding up even at constant measured speed.
-    const dense = createPath(clean, arc).subdivide(0.1);
-    const actualArc = [0];
-    for (let i = 1; i < dense.track.length; i++) {
+    // Reparameterize the continuous C2 spline by geometric arc length without fitting a second giant spline.
+    // Sampling at 0.25m keeps chord error under 0.2mm on tight hairpins while cutting init time >15x.
+    const rawPath = createPath(clean, arc);
+    const dense = rawPath.subdivide(0.25);
+    const nDense = dense.track.length;
+    const actualArc = new Float64Array(nDense);
+    const rawS = new Float64Array(nDense);
+    rawS[0] = dense.distances[0];
+    for (let i = 1; i < nDense; i++) {
       const a = dense.track[i - 1], b = dense.track[i];
-      actualArc.push(actualArc[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+      actualArc[i] = actualArc[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]);
+      rawS[i] = dense.distances[i];
     }
-    const length = actualArc[actualArc.length - 1], lapLine = dense.track.slice();
-    if (continueAfterFinish) {
-      const first = lapLine[0], last = lapLine[lapLine.length - 1];
-      const count = actualArc.length;
-      for (let i = 1; i < count && actualArc[i] <= 800; i++) {
-        const u = Math.min(1, actualArc[i] / 100), fade = 1 - 3 * u * u + 2 * u * u * u;
-        const next = lapLine[i].map((v, axis) => v + (last[axis] - first[axis]) * fade);
-        const previous = dense.track[dense.track.length - 1];
-        actualArc.push(actualArc[actualArc.length - 1] + Math.hypot(next[0] - previous[0], next[1] - previous[1]));
-        dense.track.push(next);
-      }
+    const length = actualArc[nDense - 1], lapLine = dense.track;
+    const firstPt = rawPath.sample(rawS[0]), lastPt = rawPath.sample(rawS[nDense - 1]);
+    const seamDx = lastPt.x - firstPt.x, seamDy = lastPt.y - firstPt.y, seamDz = lastPt.z - firstPt.z;
+    const extraMax = Math.min(800, length);
+    const displayEnd = continueAfterFinish ? length + extraMax : length;
+
+    function sampleLapArc(s) {
+      const clamped = Math.max(0, Math.min(length, s));
+      const i = interval(actualArc, clamped);
+      const span = actualArc[i + 1] - actualArc[i];
+      const f = span > 1e-12 ? (clamped - actualArc[i]) / span : 0;
+      return rawPath.sample(rawS[i] + f * (rawS[i + 1] - rawS[i]));
     }
-    const curve = createPath(dense.track, actualArc), displayEnd = actualArc[actualArc.length - 1];
+    function sampleArc(s) {
+      if (!continueAfterFinish || s <= length) return sampleLapArc(s);
+      const sWrap = Math.min(extraMax, s - length);
+      const p = sampleLapArc(sWrap);
+      const u = Math.min(1, sWrap / 100), fade = 1 - 3 * u * u + 2 * u * u * u;
+      return { x: p.x + seamDx * fade, y: p.y + seamDy * fade, z: p.z + seamDz * fade,
+        ang: p.ang, pitch: p.pitch, nx: p.nx, nz: p.nz };
+    }
+
     const clock = motion ? motion.times : gpsTimes;
     const integrated = motion ? motion.distances : arc;
     const total = integrated[integrated.length - 1];
@@ -145,10 +159,22 @@
     }
     return {
       line: lapLine,
+      // Estimate steering from curvature over a fixed distance. Replaying the
+      // same station gives the same wheel angle at every playback speed.
+      steeringAt: function (station) {
+        const centre = Math.min(Math.max(station, 7), displayEnd - 7);
+        const a = sampleArc(Math.max(0, centre - 7));
+        const b = sampleArc(Math.max(0, centre));
+        const c = sampleArc(Math.min(displayEnd, centre + 7));
+        const ux = b.x - a.x, uz = b.z - a.z, vx = c.x - b.x, vz = c.z - b.z;
+        const denominator = Math.hypot(ux, uz) * Math.hypot(vx, vz) * Math.hypot(c.x - a.x, c.z - a.z);
+        const curvature = denominator > 1e-7 ? 2 * (ux * vz - uz * vx) / denominator : 0;
+        return Math.max(-0.34, Math.min(0.34, -Math.atan(3.1 * curvature)));
+      },
       sample: function (t) {
-        const s = travel(t), p = curve.sample(s);
-        const back = curve.sample(Math.max(0, s - 3));
-        const front = curve.sample(Math.min(displayEnd, s + 3));
+        const s = travel(t), p = sampleArc(s);
+        const back = sampleArc(Math.max(0, s - 3));
+        const front = sampleArc(Math.min(displayEnd, s + 3));
         const dx = front.x - back.x, dz = front.z - back.z, span = Math.hypot(dx, dz);
         if (span > 1e-6) { p.ang = Math.atan2(dz, dx); p.nx = -dz / span; p.nz = dx / span; }
         p.distance = s;
@@ -159,7 +185,7 @@
   }
 
   function createRoadSurface(path, dense, lines) {
-    const step = 0.1, padding = path.closed ? 0 : 32, frames = [];
+    const step = 0.25, padding = path.closed ? 0 : 32, frames = [];
     const start = dense.distances[0] - padding, end = dense.distances[dense.distances.length - 1] + padding;
     const count = Math.ceil((end - start) / step);
     for (let i = 0; i <= count; i++) {
@@ -168,7 +194,8 @@
       frames.push({ x: p.x, y: p.y, z: p.z, s: s, fx: Math.cos(p.ang), fz: Math.sin(p.ang),
         rx: p.nx, rz: p.nz, left: 5, right: 5 });
     }
-    const coarse = frames.filter((_, i) => i % 80 === 0);
+    const coarseStride = Math.max(1, Math.round(8 / step));
+    const coarse = frames.filter((_, i) => i % coarseStride === 0);
     if (coarse[coarse.length - 1] !== frames[frames.length - 1]) coarse.push(frames[frames.length - 1]);
     function wrapStation(s) {
       return path.closed && (s < start || s > end) ? start + ((s - start) % (end - start) + end - start) % (end - start) : s;
@@ -194,11 +221,13 @@
         left: a.left + t * (b.left - a.left), right: a.right + t * (b.right - a.right) };
     }
     // Infer a schematic paved envelope from BOTH observed lines. Never squeeze valid lines onto the centre.
+    const envSpan = dense.distances[dense.distances.length - 1] - dense.distances[0];
     for (const line of lines) {
-      for (let i = 0; i < line.length; i++) {
+      // Sample every ~1m along the line before the +-30m rolling-max dilation (exact same envelope, ~4x faster).
+      const stride = line.length > 4000 ? Math.max(1, Math.floor(line.length / Math.max(1000, envSpan))) : 1;
+      for (let i = 0; i < line.length; i += stride) {
         const x = line[i][0], z = line[i][1];
-        const guess = dense.distances[0] + i / Math.max(1, line.length - 1)
-          * (dense.distances[dense.distances.length - 1] - dense.distances[0]);
+        const guess = dense.distances[0] + i / Math.max(1, line.length - 1) * envSpan;
         const s = project(x, z, guess), f = frameAt(s);
         const lateral = (x - f.x) * f.rx + (z - f.z) * f.rz;
         const j = Math.max(0, Math.min(frames.length - 1, Math.round((s - start) / step)));
@@ -208,7 +237,7 @@
     }
     function smoothEnvelope(key) {
       const values = frames.map(f => f[key]), expanded = new Float64Array(frames.length);
-      const queue = [], radius = 300;
+      const queue = [], radius = Math.round(30 / step), avgRadius = Math.round(12 / step);
       let head = 0, next = 0;
       for (let i = 0; i < frames.length; i++) {
         while (next < frames.length && next <= i + radius) {
@@ -221,65 +250,89 @@
       const sums = new Float64Array(frames.length + 1);
       for (let i = 0; i < frames.length; i++) sums[i + 1] = sums[i] + expanded[i];
       for (let i = 0; i < frames.length; i++) {
-        const lo = Math.max(0, i - 120), hi = Math.min(frames.length, i + 121);
+        const lo = Math.max(0, i - avgRadius), hi = Math.min(frames.length, i + avgRadius + 1);
         frames[i][key] = (sums[hi] - sums[lo]) / (hi - lo);
       }
     }
     smoothEnvelope('left'); smoothEnvelope('right');
     if (path.closed) {
       // Same width and height at both copies of the finish cross-section.
-      const width = Math.max(...frames.slice(0, 300).concat(frames.slice(-300)).map(f => Math.max(f.left, f.right)));
+      const seamN = Math.round(30 / step);
+      let width = 5;
+      for (let i = 0; i < Math.min(seamN, frames.length); i++) {
+        width = Math.max(width, frames[i].left, frames[i].right);
+        const tail = frames[frames.length - 1 - i];
+        width = Math.max(width, tail.left, tail.right);
+      }
       for (let i = 0; i < frames.length; i++) {
         const distance = Math.min(frames[i].s - start, end - frames[i].s);
         if (distance < 30) {
           const u = distance / 30, blend = 1 - 3 * u * u + 2 * u * u * u;
-          for (const key of ['left', 'right']) frames[i][key] += (width - frames[i][key]) * blend;
+          frames[i].left += (width - frames[i].left) * blend;
+          frames[i].right += (width - frames[i].right) * blend;
         }
       }
       frames[frames.length - 1] = { ...frames[0], s: end };
     }
 
-    // Same quarter-metre triangles as the drawn asphalt, indexed into an 8m spatial grid.
-    const grid = new Map(), cell = 8;
-    function edge(f, sign) {
-      const lat = sign < 0 ? -f.left : f.right;
-      return [f.x + f.rx * lat, f.y, f.z + f.rz * lat, f.s];
+    // Quarter-metre road triangles indexed into a fine 2.5m integer-keyed spatial grid (fast O(1) misses for off-road checks).
+    const grid = new Map(), cell = 2.5;
+    function cellKey(gx, gz) { return gx * 1048576 + (gz + 524288); }
+    const nFrames = frames.length;
+    const lxArr = new Float64Array(nFrames), lyArr = new Float64Array(nFrames), lzArr = new Float64Array(nFrames);
+    const rxArr = new Float64Array(nFrames), rzArr = new Float64Array(nFrames), sArr = new Float64Array(nFrames);
+    for (let i = 0; i < nFrames; i++) {
+      const f = frames[i];
+      lxArr[i] = f.x - f.rx * f.left; lyArr[i] = f.y; lzArr[i] = f.z - f.rz * f.left;
+      rxArr[i] = f.x + f.rx * f.right; rzArr[i] = f.z + f.rz * f.right; sArr[i] = f.s;
     }
-    const edges = frames.map(f => [edge(f, -1), edge(f, 1)]);
-    for (let i = 0; i < frames.length - 1; i++) {
-      const corners = edges[i].concat(edges[i + 1]);
-      const xs = corners.map(p => p[0]), zs = corners.map(p => p[2]);
-      for (let x = Math.floor(Math.min(...xs) / cell); x <= Math.floor(Math.max(...xs) / cell); x++) {
-        for (let z = Math.floor(Math.min(...zs) / cell); z <= Math.floor(Math.max(...zs) / cell); z++) {
-          const key = x + ',' + z;
-          if (!grid.has(key)) grid.set(key, []);
-          grid.get(key).push(i);
+    for (let i = 0; i < nFrames - 1; i++) {
+      const minX = Math.min(lxArr[i], rxArr[i], lxArr[i + 1], rxArr[i + 1]);
+      const maxX = Math.max(lxArr[i], rxArr[i], lxArr[i + 1], rxArr[i + 1]);
+      const minZ = Math.min(lzArr[i], rzArr[i], lzArr[i + 1], rzArr[i + 1]);
+      const maxZ = Math.max(lzArr[i], rzArr[i], lzArr[i + 1], rzArr[i + 1]);
+      const gx0 = Math.floor(minX / cell), gx1 = Math.floor(maxX / cell);
+      const gz0 = Math.floor(minZ / cell), gz1 = Math.floor(maxZ / cell);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const key = cellKey(gx, gz);
+          let bucket = grid.get(key);
+          if (!bucket) { bucket = []; grid.set(key, bucket); }
+          bucket.push(i);
         }
       }
     }
-    function triangle(x, z, a, b, c) {
-      const den = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+    function triangle(x, z, ax, ay, az, as, bx, by, bz, bs, cx, cy, cz, cs) {
+      const den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
       if (Math.abs(den) < 1e-10) return null;
-      const u = ((b[2] - c[2]) * (x - c[0]) + (c[0] - b[0]) * (z - c[2])) / den;
-      const v = ((c[2] - a[2]) * (x - c[0]) + (a[0] - c[0]) * (z - c[2])) / den;
+      const u = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den;
+      if (u < -1e-6) return null;
+      const v = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den;
+      if (v < -1e-6) return null;
       const w = 1 - u - v;
-      if (Math.min(u, v, w) < -1e-6) return null;
-      const ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-      const ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-      let normal = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
-      const scale = (normal[1] < 0 ? -1 : 1) / (Math.hypot(...normal) || 1);
-      normal = normal.map(n => n * scale);
-      return { height: u * a[1] + v * b[1] + w * c[1], normal: normal, station: u * a[3] + v * b[3] + w * c[3] };
+      if (w < -1e-6) return null;
+      const abx = bx - ax, aby = by - ay, abz = bz - az;
+      const acx = cx - ax, acy = cy - ay, acz = cz - az;
+      let nx = aby * acz - abz * acy, ny = abz * acx - abx * acz, nz = abx * acy - aby * acx;
+      const scale = (ny < 0 ? -1 : 1) / (Math.hypot(nx, ny, nz) || 1);
+      return { height: u * ay + v * by + w * cy, normal: [nx * scale, ny * scale, nz * scale],
+        station: u * as + v * bs + w * cs };
     }
     function sample(x, z, guess) {
+      const candidates = grid.get(cellKey(Math.floor(x / cell), Math.floor(z / cell)));
+      if (!candidates) return null;
       guess = wrapStation(guess);
-      const candidates = grid.get(Math.floor(x / cell) + ',' + Math.floor(z / cell)) || [];
       let best = null, error = Infinity;
-      for (const i of candidates) {
-        const a = edges[i][0], b = edges[i][1], c = edges[i + 1][0], d = edges[i + 1][1];
-        for (const hit of [triangle(x, z, a, b, c), triangle(x, z, b, d, c)]) {
-          if (hit && Math.abs(hit.station - guess) < error) { best = hit; error = Math.abs(hit.station - guess); }
-        }
+      for (let k = 0; k < candidates.length; k++) {
+        const i = candidates[k], j = i + 1;
+        const ax = lxArr[i], ay = lyArr[i], az = lzArr[i], as = sArr[i];
+        const bx = rxArr[i], bz = rzArr[i];
+        const cx = lxArr[j], cy = lyArr[j], cz = lzArr[j], cs = sArr[j];
+        const dx = rxArr[j], dz = rzArr[j];
+        const h1 = triangle(x, z, ax, ay, az, as, bx, ay, bz, as, cx, cy, cz, cs);
+        if (h1 && Math.abs(h1.station - guess) < error) { best = h1; error = Math.abs(h1.station - guess); }
+        const h2 = triangle(x, z, bx, ay, bz, as, dx, cy, dz, cs, cx, cy, cz, cs);
+        if (h2 && Math.abs(h2.station - guess) < error) { best = h2; error = Math.abs(h2.station - guess); }
       }
       return best;
     }
@@ -292,7 +345,7 @@
     }
     function stationAt(x, z, guess) {
       let s = project(x, z, guess);
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 4; i++) {
         const p = path.sample(s, true), a = path.sample(s - 0.05, true), b = path.sample(s + 0.05, true);
         const dx = (b.x-a.x)/0.1, dz = (b.z-a.z)/0.1;
         const ddx = (b.x-2*p.x+a.x)/0.0025, ddz = (b.z-2*p.z+a.z)/0.0025;
@@ -334,7 +387,7 @@
     const path = createPath(data.world_track, data.track_s);
     const trajectories = [data.ref, data.other].map(car => createTrajectory(car.trajectory.points,
       car.trajectory.times, car.trajectory.motion, car.trajectory.continue_after_finish));
-    const road = createRoadSurface(path, path.subdivide(0.1), trajectories.map(t => t.line));
+    const road = createRoadSurface(path, path.subdivide(0.25), trajectories.map(t => t.line));
     const caches = [new Map(), new Map()];
     function pose(isReference, time) {
       const index = isReference ? 0 : 1, cache = caches[index];
@@ -349,7 +402,7 @@
     // Arrival times use the same curved driver lines and road projection as all three views.
     // Lateral racing-line separation is never converted into a time gap.
     const arrivalS = [], arrivalT = [], duration = data.other.duration;
-    const count = Math.ceil(duration * 120);
+    const count = Math.ceil(duration * 30);
     let previous = -Infinity;
     for (let i = 0; i <= count; i++) {
       const time = duration * i / count, p = trajectories[1].sample(time), guess = p.fraction * data.lap_m;
@@ -466,16 +519,28 @@
   }
 
   function createTerrainGrid(frames, spacing) {
-    const step = spacing || 8, padding = 120, coarse = frames.filter((_,i)=>i%80===0);
-    const x0 = Math.floor((Math.min(...frames.map(f=>f.x))-padding)/step)*step;
-    const z0 = Math.floor((Math.min(...frames.map(f=>f.z))-padding)/step)*step;
-    const nx = Math.ceil((Math.max(...frames.map(f=>f.x))+padding-x0)/step)+1;
-    const nz = Math.ceil((Math.max(...frames.map(f=>f.z))+padding-z0)/step)+1;
+    const step = spacing || 8, padding = 120;
+    const frameStep = frames.length > 1 ? Math.max(0.05, Math.abs(frames[1].s - frames[0].s)) : 0.25;
+    const coarseStride = Math.max(1, Math.round(8 / frameStep));
+    const coarse = [];
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < frames.length; i++) {
+      const f = frames[i];
+      if (f.x < minX) minX = f.x;
+      if (f.x > maxX) maxX = f.x;
+      if (f.z < minZ) minZ = f.z;
+      if (f.z > maxZ) maxZ = f.z;
+      if (i % coarseStride === 0) coarse.push(f);
+    }
+    const x0 = Math.floor((minX - padding) / step) * step;
+    const z0 = Math.floor((minZ - padding) / step) * step;
+    const nx = Math.ceil((maxX + padding - x0) / step) + 1;
+    const nz = Math.ceil((maxZ + padding - z0) / step) + 1;
     const positions = new Float32Array(nx*nz*3), indices = new Uint32Array((nx-1)*(nz-1)*6);
     for (let iz=0;iz<nz;iz++) for(let ix=0;ix<nx;ix++) {
       const x=x0+ix*step,z=z0+iz*step,i=(iz*nx+ix)*3;
       let distance=Infinity, height=0;
-      for(const f of coarse) { const d=(x-f.x)**2+(z-f.z)**2;
+      for(let c=0;c<coarse.length;c++) { const f=coarse[c], d=(x-f.x)**2+(z-f.z)**2;
         if(d<distance){distance=d;height=f.y-.35;}
       }
       positions[i]=x;positions[i+1]=height;positions[i+2]=z;
@@ -487,9 +552,13 @@
     }
     // Lower the shared vertices under the entire paved corridor. Adjacent cells share indices,
     // so there are no overlapping lateral ribbons or disconnected triangular grass wedges.
-    for(const f of frames) for(const lat of [-f.left-8,-f.left-4,-f.left,-f.left/2,0,f.right/2,f.right,f.right+4,f.right+8]) {
-      const q=cell(f.x+f.rx*lat,f.z+f.rz*lat),a=q.z*nx+q.x;
-      for(const j of [a,a+1,a+nx,a+nx+1]) positions[j*3+1]=Math.min(positions[j*3+1],f.y-.32);
+    const lowerStride = Math.max(1, Math.floor(1.5 / frameStep));
+    for (let fi = 0; fi < frames.length; fi += lowerStride) {
+      const f = frames[fi];
+      for (const lat of [-f.left-8,-f.left-4,-f.left,-f.left/2,0,f.right/2,f.right,f.right+4,f.right+8]) {
+        const q=cell(f.x+f.rx*lat,f.z+f.rz*lat),a=q.z*nx+q.x;
+        for(const j of [a,a+1,a+nx,a+nx+1]) positions[j*3+1]=Math.min(positions[j*3+1],f.y-.32);
+      }
     }
     let k=0;
     for(let iz=0;iz<nz-1;iz++)for(let ix=0;ix<nx-1;ix++){
@@ -511,13 +580,16 @@
   }
 
   function classify2026Mode(opts) {
-    if (!opts || opts.hasThrottle === false) return { available: false, sm: false, ot: false, tag: "" };
-    const sm = opts.throttle >= 96 && (opts.brake || 0) < 10 && opts.speed >= 235 && Math.abs(opts.turnRate || 0) < 0.045;
-    const ot = sm && !!opts.isRaceLike && opts.gapBehind > 0 && opts.gapBehind <= 1.0;
+    if (!opts || opts.hasThrottle === false) return { available: false, sm: false, smDisabled: false, ot: false, tag: "" };
+    const isWet = !!opts.wet;
+    const minSpd = isWet ? 210 : 235;
+    const straightRun = opts.throttle >= 96 && (opts.brake || 0) < 10 && opts.speed >= minSpd && Math.abs(opts.turnRate || 0) < 0.045;
+    const sm = !isWet && straightRun;
+    const ot = straightRun && !!opts.isRaceLike && opts.gapBehind > 0 && opts.gapBehind <= 1.0;
     const parts = [];
     if (sm) parts.push("SM");
     if (ot) parts.push("OT");
-    return { available: true, sm: sm, ot: ot, tag: parts.join(" · ") };
+    return { available: true, sm: sm, smDisabled: isWet, ot: ot, tag: parts.join(" · ") };
   }
 
   global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta,

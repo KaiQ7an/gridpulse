@@ -65,10 +65,12 @@ def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():
     assert build_track_duel(OnboardData("2026 Test", "Qualifying", ref, broken, corners, 0.0)) is None
 
     minor_gap = _circle_lap("NOR", 81.0)
+    minor_gap.timing_segments = ((2049, 2051), (), (None, 2050, 2048))
     minor_gap.telemetry.loc[10, "X"] = np.nan  # 1 interpolated coordinate should still animate with caveat
     duel = build_track_duel(OnboardData("2026 Test", "Qualifying", ref, minor_gap, corners, 0.0))
     assert duel is not None and duel["caveats"]
     assert duel["zones"] == [] and duel["microsectors"] == []
+    assert duel["other"]["timing_segments"] == minor_gap.timing_segments
 
     desynced = _circle_lap("NOR", 81.0)
     desynced.telemetry["PositionOffsetS"] = 10.0  # 10 s GPS/telemetry offset flagged by comparison_issues

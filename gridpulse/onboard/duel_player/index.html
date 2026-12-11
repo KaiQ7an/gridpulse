@@ -8,7 +8,7 @@
 <body>
 <div class="wrap" id="gp_duel_root">
   <div class="top">
-    <div class="clock"><span id="gp_t">0:00.000</span> <span class="badge">/ <span id="gp_tmax">0:00.000</span></span></div>
+    <div class="clock"><span id="gp_t">0:00.000</span> <span class="badge">/ <span id="gp_tmax">0:00.000</span></span> <span class="wet-pill" id="gp_wet" style="display:none">🌧 WET</span></div>
     <div class="views">
       <button class="cam active" data-v="3d">3D Chase</button>
       <button class="cam" data-v="close" title="Lower rear-quarter camera; both cars stay in frame">Close chase</button>
@@ -25,6 +25,7 @@
     <canvas id="gp_cv_3d"></canvas>
     <canvas id="gp_cv_2d"></canvas>
   </div>
+  <section id="gp_segments" class="mini-panel" aria-label="Qualifying mini-sectors" hidden></section>
   <div class="hud">
     <div class="car">
       <div class="car-head">
@@ -66,9 +67,9 @@
   <div class="jumps" id="gp_jumps"></div>
 </div>
 <script src="./three.min.js"></script>
-<script src="./GLTFLoader.js?v=motion25"></script>
-<script src="./motion.js?v=motion25"></script>
-<script src="./chase3d.js?v=motion25"></script>
-<script src="./player.js?v=motion25"></script>
+<script src="./GLTFLoader.js?v=motion32"></script>
+<script src="./motion.js?v=motion32"></script>
+<script src="./chase3d.js?v=motion32"></script>
+<script src="./player.js?v=motion32"></script>
 </body>
 </html>

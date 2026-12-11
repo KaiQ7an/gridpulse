@@ -9,6 +9,7 @@ import html
 import pandas as pd
 import streamlit as st
 
+from gridpulse import engineering
 from gridpulse.pitwall import charts, driver_picker, explain, radar_view, tables, ui
 from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
@@ -112,6 +113,23 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
             ui.note("Fuel-corrected pace slope for the focus drivers. Track evolution, traffic and energy strategy "
                     "can affect this trend; it is not an isolated measurement of physical tyre wear.")
         st.plotly_chart(charts.readable(charts.degradation_chart(deg), race.full_names), width="stretch", key="chart_deg")
+    if focus and not clean.empty and "TyreLife" in clean:
+        time_col = "LapTimeTrendCorr" if (use_field_trend and field_model is not None) else "LapTimeFuelCorr"
+        clean_fit_src = add_trend_corrected_time(clean, race.total_laps, field_model.trend) if (use_field_trend and field_model is not None) else clean
+        fits = engineering.stint_fits(clean_fit_src, focus, time_col=time_col)
+        ui.label("Tyre age vs fuel-corrected pace · crossover & slope")
+        ui.note("Each clean lap plotted against tyre age with least-squares stint slopes (s/lap) to spot compound crossover points.")
+        st.plotly_chart(charts.readable(charts.tyre_age_pace_chart(clean_fit_src, fits, focus, race.team_colors, time_col=time_col), race.full_names),
+                        width="stretch", key="chart_tyre_age_pace", config={"displayModeBar": False})
+        latest = race.laps[(race.laps.LapNumber <= lap) & race.laps.Driver.isin(focus)].sort_values("LapNumber")
+        if not fits.empty and {"Stint", "TyreLife"} <= set(latest):
+            crossing = engineering.tyre_crossovers(fits, latest.groupby("Driver").tail(1))
+            if not crossing.empty:
+                st.caption("Estimated pace crossover in the next 10 laps, comparing the current set to an age-one alternative.")
+                st.dataframe(crossing, hide_index=True)
+            else:
+                st.caption("Available same-driver compound fits give no crossover in the next 10 laps.")
+
 
 
 def radio_view(race: RaceData, lap: int, focus: list[str]) -> None:
@@ -513,6 +531,20 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
         proj_all = rejoin_projection(tower, loss)
         _focus_comparison(race, tower, lap, focus, loss, model, proj_all)
         pit_window_view(race, tower, lap, focus, loss, model)
+        stops_before = race.stops_through(lap)
+        stops_before = stops_before[stops_before["Lap"] < lap]
+        losses_by_mode = {}
+        for mode_lbl, status_name in (("Green", "Green"), ("VSC", "VSC"), ("SC", "Safety car")):
+            if mode_lbl != "Green" and mode_lbl.lower() not in (race.pit_loss_ref or {}):
+                continue
+            m_loss, _ = pit_loss_now(stops_before, status_name, race.pit_loss_ref)
+            if m_loss:
+                losses_by_mode[mode_lbl] = float(m_loss)
+        if losses_by_mode and focus:
+            ui.label("Pit window traffic radar · Green vs VSC vs SC")
+            ui.note("Where focus drivers rejoin among the lead-lap traffic under Green-flag, VSC, or Safety Car pit loss.")
+            st.plotly_chart(charts.pit_window_strip_chart(tower, focus, race.team_colors, losses_by_mode),
+                            width="stretch", key="chart_pit_window_strip", config={"displayModeBar": False})
         ui.label("If they pit at the end of this lap")
         ui.note(f"Uses a pit loss of {loss:.1f} s ({loss_source}). Under a safety car or VSC a stop costs less, "
                 "which is why teams pit then.")
@@ -569,3 +601,107 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
             gap = pair_gap(race.laps, battle.FirstStop, battle.Rival)
             st.plotly_chart(charts.readable(battle_chart(gap, battle, race.total_laps, through_lap=lap), race.full_names),
                             width="stretch", key="chart_battle")
+
+
+def _compass_label(deg) -> tuple[str, str]:
+    if pd.isna(deg):
+        return "", ""
+    idx = int((float(deg) % 360 + 22.5) // 45) % 8
+    return ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[idx], ("↓", "↙", "←", "↖", "↑", "↗", "→", "↘")[idx]
+
+
+def weather_view(race: RaceData, lap: int) -> None:
+    """Track temperature, air temperature, rain onset, wind and atmospheric pressure through `lap`."""
+    from gridpulse.pitwall.data import lap_clock
+    from gridpulse.sources.weather import rain_at
+
+    if race.weather is None or race.weather.empty or "Time" not in race.weather:
+        ui.note("Weather telemetry is unavailable for this session.")
+        return
+    lead_time = race.lead_times.get(lap)
+    if lead_time is None:
+        ui.note("Weather alignment requires lap timing data.")
+        return
+    w = race.weather[race.weather["Time"] <= lead_time].sort_values("Time").copy()
+    if w.empty:
+        ui.note("No weather readings recorded by this lap yet.")
+        return
+
+    # Map each weather sample's timestamp onto the race lap timeline (no future laps leaked).
+    known_leads = race.lead_times[race.lead_times.index <= lap].dropna().sort_index()
+    if known_leads.empty:
+        ui.note("No lap completion timestamps available yet.")
+        return
+    lead_secs = known_leads.dt.total_seconds().to_numpy(dtype=float)
+    lead_laps = known_leads.index.to_numpy(dtype=float)
+    w_secs = w["Time"].dt.total_seconds().to_numpy(dtype=float)
+    # Keep pre-start readings near lap 1 (within 5 min before lap 1) and all in-race readings.
+    start_sec = lead_secs[0]
+    w = w[w_secs >= start_sec - 300].copy()
+    if w.empty:
+        w = race.weather[race.weather["Time"] <= lead_time].tail(1).copy()
+    w_secs = w["Time"].dt.total_seconds().to_numpy(dtype=float)
+    w["Lap"] = pd.Series(
+        [float(lead_laps[0]) if s <= start_sec else float(pd.Series(lead_laps).iloc[min(len(lead_laps) - 1, int(s >= lead_secs).sum())])
+         if len(lead_secs) == 1 else float(
+             lead_laps[0] + (s - start_sec) / max(1.0, lead_secs[-1] - start_sec) * (lead_laps[-1] - lead_laps[0])
+         ) for s in w_secs],
+        index=w.index,
+    )
+    if len(lead_secs) >= 2:
+        import numpy as np
+        w["Lap"] = np.interp(w_secs, lead_secs, lead_laps, left=lead_laps[0], right=lead_laps[-1])
+
+    now = w.iloc[-1]
+    first = w.iloc[0]
+    t_now, t_first = now.get("TrackTemp"), first.get("TrackTemp")
+    a_now, a_first = now.get("AirTemp"), first.get("AirTemp")
+    t_delta = (float(t_now) - float(t_first)) if pd.notna(t_now) and pd.notna(t_first) else None
+    a_delta = (float(a_now) - float(a_first)) if pd.notna(a_now) and pd.notna(a_first) else None
+
+    wet_mask = w["Rainfall"].fillna(False).astype(bool) if "Rainfall" in w else pd.Series(False, index=w.index)
+    is_wet_now = bool(wet_mask.iloc[-1])
+    wet_samples = w[wet_mask]
+    first_wet_lap = int(round(float(wet_samples["Lap"].iloc[0]))) if not wet_samples.empty else None
+    mm = rain_at(race.rain_mm, lap_clock(race, lap))
+
+    w_spd = now.get("WindSpeed")
+    w_dir, w_arr = _compass_label(now.get("WindDirection"))
+    peak_wind = float(w["WindSpeed"].max()) * 3.6 if "WindSpeed" in w and w["WindSpeed"].notna().any() else None
+    hum = now.get("Humidity")
+    pres = now.get("Pressure")
+
+    stats = [
+        ui.stat("Track temp", f"{float(t_now):.1f}°C" if pd.notna(t_now) else "—",
+                small=(f"{t_delta:+.1f}° since start" if t_delta is not None and abs(t_delta) >= 0.2 else "Steady")),
+        ui.stat("Air temp", f"{float(a_now):.1f}°C" if pd.notna(a_now) else "—",
+                small=(f"{a_delta:+.1f}° since start" if a_delta is not None and abs(a_delta) >= 0.2 else "Steady")),
+    ]
+    if is_wet_now:
+        rain_sub = f"since L{first_wet_lap}" if first_wet_lap is not None else "track sensor"
+        if mm is not None and mm > 0:
+            rain_sub += f" · {mm:.1f} mm/h"
+        stats.append(ui.stat("Rain", "", value_html='<span class="pl-wet-pill">Wet</span>', small=rain_sub))
+    elif first_wet_lap is not None:
+        stats.append(ui.stat("Rain", "Drying", small=f"wet earlier (L{first_wet_lap})"))
+    else:
+        stats.append(ui.stat("Rain", "Dry", small=f"{mm:.1f} mm/h est." if mm is not None else "no rain detected"))
+    if pd.notna(w_spd):
+        stats.append(ui.stat("Wind", f"{w_arr} {float(w_spd) * 3.6:.1f} km/h".strip(),
+                             small=f"{w_dir} · peak {peak_wind:.1f}" if peak_wind is not None else w_dir))
+    if pd.notna(hum) or pd.notna(pres):
+        h_txt = f"{float(hum):.0f}% RH" if pd.notna(hum) else "—"
+        p_txt = f"{float(pres):.0f} hPa" + (" (high alt)" if pd.notna(pres) and float(pres) < 960 else "") if pd.notna(pres) else ""
+        stats.append(ui.stat("Humidity & pressure", h_txt, small=p_txt))
+    ui.strip(stats)
+
+    wet_stops = race.stops[(race.stops["Lap"] <= lap) & race.stops["To"].isin(["INTERMEDIATE", "WET"])] if not race.stops.empty else pd.DataFrame()
+    ui.label("Track & air temperature · rainfall")
+    ui.note("Blue shading marks active track rain sensor readings; triangles mark laps where cars pitted for Intermediate or Wet tyres.")
+    st.plotly_chart(charts.weather_temp_rain_chart(w, race.total_laps, lap, wet_stops),
+                    width="stretch", key="chart_weather_temp", config={"displayModeBar": False})
+
+    if ("WindSpeed" in w and w["WindSpeed"].notna().any()) or ("Humidity" in w and w["Humidity"].notna().any()):
+        ui.label("Wind speed & humidity")
+        st.plotly_chart(charts.weather_wind_humidity_chart(w, race.total_laps, lap),
+                        width="stretch", key="chart_weather_wind", config={"displayModeBar": False})

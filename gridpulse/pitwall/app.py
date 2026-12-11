@@ -41,7 +41,7 @@ from gridpulse.pitwall import (
 )
 from gridpulse.pitwall.data import FIRST_SEASON, RaceData, completed_races, lap_clock, load_race
 from gridpulse.pitwall.events import fastest_lap_candidates, fastest_sectors, neutralised_banner
-from gridpulse.pitwall.navigation import driver_codes, integer, replay_params, select_season, url
+from gridpulse.pitwall.navigation import driver_codes, integer, replay_params, select_season
 from gridpulse.pitwall.replay_navigation import VIEWS
 from gridpulse.pitwall.timeline import event_timeline, known_events
 from gridpulse.pitwall.timing import format_lap_time, neutralised_periods, timing_tower
@@ -128,7 +128,11 @@ def choose_race() -> tuple[int, int, str]:
         st.info(f"No {year} races have finished yet. Pick an earlier season.")
         st.stop()
     rounds = races["RoundNumber"].astype(int).tolist()
-    labels = {int(r.RoundNumber): f"R{r.RoundNumber} · {event_names.title(year, r.EventName, r.Location)}" for r in races.itertuples()}
+    labels = {
+        int(r.RoundNumber): f"R{r.RoundNumber} · {event_names.title(year, r.EventName, r.Location)}"
+        + (" · Sprint" if "sprint" in str(getattr(r, "EventFormat", "")).lower() else "")
+        for r in races.itertuples()
+    }
     if ss.get("race_pick") not in rounds:
         ss.race_pick = rounds[-1]  # the latest race
     round_number = st.sidebar.selectbox("Grand Prix", rounds, format_func=labels.get, key="race_pick")
@@ -253,12 +257,24 @@ def replay_controls(total_laps: int, *, live_feed: bool = False) -> None:
                   label_visibility="collapsed", width="stretch")
 
 
+def _wind_compass(deg) -> tuple[str, str]:
+    """Meteorological wind direction (degrees FROM) -> (compass label, blow-direction arrow)."""
+    if pd.isna(deg):
+        return "", ""
+    idx = int((float(deg) % 360 + 22.5) // 45) % 8
+    labels = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+    arrows = ("↓", "↙", "←", "↖", "↑", "↗", "→", "↘")
+    return labels[idx], arrows[idx]
+
+
 def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int,
                  names: dict[str, str] | None = None) -> None:
     leader = tower.loc[0, "Driver"]
     status = race.lap_status.get(lap, "Unknown")
     lead_time = race.lead_times.get(lap)
     weather = weather_at(race, lead_time) if lead_time is not None else None
+    start_time = race.lead_times.get(1)
+    start_weather = weather_at(race, start_time) if start_time is not None and lap > 1 else None
     names = names if names is not None else explain.names(race)
 
     timed = fastest_lap_candidates(laps)
@@ -278,9 +294,24 @@ def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: i
     ]
     details = ui.sector_stats(fastest_sectors(laps, top=3), race.team_colors, include_empty=True, names=names)
     if weather is not None:
-        for label, column in (("Track temp", "TrackTemp"), ("Air temp", "AirTemp")):
-            value = weather.get(column)
-            details.append(ui.stat(label, f"{value:.1f}°" if pd.notna(value) else "—"))
+        t_val = weather.get("TrackTemp")
+        t_sub = ""
+        if pd.notna(t_val) and start_weather is not None and pd.notna(start_weather.get("TrackTemp")):
+            delta = float(t_val) - float(start_weather.get("TrackTemp"))
+            if abs(delta) >= 0.3:
+                t_sub = f"{'↑' if delta > 0 else '↓'}{abs(delta):.1f}° vs L1"
+        details.append(ui.stat("Track temp", f"{t_val:.1f}°" if pd.notna(t_val) else "—", small=t_sub))
+
+        a_val = weather.get("AirTemp")
+        hum = weather.get("Humidity")
+        a_sub = f"{float(hum):.0f}% RH" if pd.notna(hum) else ""
+        details.append(ui.stat("Air temp", f"{a_val:.1f}°" if pd.notna(a_val) else "—", small=a_sub))
+
+        w_spd = weather.get("WindSpeed")
+        if pd.notna(w_spd):
+            w_dir, w_arr = _wind_compass(weather.get("WindDirection"))
+            details.append(ui.stat("Wind", f"{w_arr} {float(w_spd) * 3.6:.1f} km/h".strip(), small=w_dir))
+
         wet = weather.get("Rainfall")
         details.append(rain_stat(race, lap, bool(wet) if pd.notna(wet) else None))
     else:
@@ -291,9 +322,15 @@ def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: i
 def rain_stat(race: RaceData, lap: int, track_wet: bool | None) -> str:
     """Rainfall in mm/h this hour (a weather-model estimate), with the track's own wet/dry sensor below."""
     mm = rain_at(race.rain_mm, lap_clock(race, lap))
-    sensor = "sensor unavailable" if track_wet is None else "track wet" if track_wet else "track dry"
+    if track_wet is True:
+        badge = '<span class="pl-wet-pill">Wet</span>'
+        sub = f"{mm:.1f} mm/h" if mm is not None and mm > 0 else "track sensor"
+        return ui.stat("Rain", "", value_html=badge, small=sub,
+                       tip="F1 track rain sensor active at this lap"
+                           + (f"; Open-Meteo area estimate {mm:.1f} mm/h." if mm is not None else "."))
+    sensor = "sensor unavailable" if track_wet is None else "track dry"
     if mm is None:
-        return ui.stat("Rain", "Unknown" if track_wet is None else "Wet" if track_wet else "Dry")
+        return ui.stat("Rain", "Unknown" if track_wet is None else "Dry")
     return ui.stat("Rain", f"{mm:.1f} mm/h", small=sensor,
                    tip="Rainfall this hour around the circuit, estimated by a weather model (Open-Meteo). "
                        "F1's own feed only reports whether the track sensor detects rain.")
@@ -506,6 +543,8 @@ def race_view(race: RaceData) -> None:
             if focus:
                 clean = race.clean_through(lap)
                 st.plotly_chart(charts.readable(charts.pace_chart(clean, focus, race.total_laps), race.full_names), width="stretch", key="chart_pace")
+        elif view == "Weather":
+            views.weather_view(race, lap)
         elif view == "Radio":
             views.radio_view(race, lap, focus)
         else:
@@ -622,17 +661,17 @@ def race_page() -> None:
     driver_picker.team_colored_picker("Focus drivers", options, race.team_colors,
                                      dict(zip(race.entrants["Driver"], race.entrants["Team"])), names=display_names)
     if len(ss.focus) == 2:
-        st.sidebar.link_button("Compare these drivers", url("onboard", year=year, round=round_number,
-                                                         session=kind, drivers=",".join(ss.focus)),
-                               icon=":material/compare_arrows:")
+        ui.nav_link("onboard", "Compare these drivers",
+                    params={"year": year, "round": round_number, "session": kind, "drivers": ",".join(ss.focus)},
+                    icon=":material/compare_arrows:", target=st.sidebar)
         if ss.get("lap", 1) >= 2:
-            st.sidebar.link_button(f"Compare Lap {ss.lap} onboard", url("onboard", year=year, round=round_number,
-                                                                        session=kind, drivers=",".join(ss.focus),
-                                                                        mode="laps", lap_a=ss.lap, lap_b=ss.lap),
-                                   icon=":material/speed:")
-    st.sidebar.link_button("Qualifying results", url("qualifying", year=year, round=round_number,
-                                                     session="SQ" if kind == "S" else "Q"),
-                           icon=":material/timer:")
+            ui.nav_link("onboard", f"Compare Lap {ss.lap} onboard",
+                        params={"year": year, "round": round_number, "session": kind,
+                                "drivers": ",".join(ss.focus), "mode": "laps", "lap_a": ss.lap, "lap_b": ss.lap},
+                        icon=":material/speed:", target=st.sidebar)
+    ui.nav_link("qualifying", "Qualifying results",
+                params={"year": year, "round": round_number, "session": "SQ" if kind == "S" else "Q"},
+                icon=":material/timer:", target=st.sidebar)
     ui.sidebar_footer()
 
     sprint = race.session_name == "Sprint"
