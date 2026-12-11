@@ -13,10 +13,12 @@ from gridpulse.season.data import (
     driver_highlights,
     driver_season,
     driver_standings,
+    drivers_of,
     points_by_round,
     seasons_saved,
     teammate_battles,
 )
+from gridpulse.style import teammate_color
 
 
 def render() -> None:
@@ -52,42 +54,64 @@ def render() -> None:
         st.query_params.from_dict({"year": str(year), "driver": driver})
         ss.driver_link = (str(year), driver)
 
+    rank = drivers.index(driver) + 1
     me = table.set_index("Driver").loc[driver]
     rows = driver_season(season, driver)
     team = me["Team"]
     color = season.colors.get(team, "#888888")
+    mate_color = teammate_color(color, team)
     teams = list(dict.fromkeys(rows["Team"]))
     display_name = driver_profile("f1", driver).get("name") or str(me["FullName"])
-    ui.header(f"{year} season · drivers' P{drivers.index(driver) + 1}", display_name,
+    ui.header(f"{year} season · drivers' P{rank}", display_name,
               " then ".join(teams),
-              title_html=f'<span style="display:inline-block;width:10px;height:0.9em;background:{color};'
-                         f'border-radius:2px;margin-right:12px;vertical-align:-2px"></span>'
-                         f'{html.escape(display_name)}')
-    driver_intro.render("f1", driver, year, display_name, team=" then ".join(teams))
-    strips(rows, me, season, driver)
+              title_html=f'{ui.team_logo_badge(team, color, size=44)}<span>{html.escape(display_name)}</span>')
+    strips(rows, me, season, driver, table, rank)
+    mates = teammates(season, driver)[:1]
     with st.container(horizontal=True, gap="small"):
-        st.link_button("Season standings", url("season", year=year))
-        st.link_button(f"{team} season", url("teams", year=year, team=team))
+        st.link_button("Season standings", url("season", year=year), icon=":material/leaderboard:")
+        st.link_button(f"{team} season", url("teams", year=year, team=team), icon=":material/groups:")
+        if mates and not rows.empty:
+            latest_round = int(rows["Round"].max())
+            st.link_button(f"Quali onboard vs {mates[0]} (R{latest_round})",
+                           url("onboard", year=year, round=latest_round, session="Q", drivers=f"{driver},{mates[0]}"),
+                           icon=":material/speed:")
+            st.link_button(f"Race onboard vs {mates[0]} (R{latest_round})",
+                           url("onboard", year=year, round=latest_round, session="R", drivers=f"{driver},{mates[0]}"),
+                           icon=":material/flag:")
 
     left, right = st.columns(2, gap="large")
     with left, st.container(border=True, key="card-driver-races"):
-        ui.label("Grid to flag")
-        ui.note("Where they started (hollow) and finished (filled) every Grand Prix: green for places gained, "
-                "red for places lost.")
-        st.plotly_chart(charts.driver_results_chart(rows, color), width="stretch", key="chart_driver_races")
+        with st.container(horizontal=True, vertical_alignment="center"):
+            ui.label("Season form")
+            drv_mode = st.segmented_control("View", ["Grid to flag", "Points per round"],
+                                            key="driver_results_mode", default="Grid to flag",
+                                            required=True, label_visibility="collapsed")
+        if drv_mode == "Points per round":
+            ui.note("Grand Prix and Sprint points scored each weekend.")
+            st.plotly_chart(charts.driver_points_by_round_chart(rows, color), width="stretch",
+                            key="chart_driver_pts_round", config={"displayModeBar": False})
+        else:
+            ui.note("Where they started (hollow) and finished (filled) every Grand Prix: green for places gained, "
+                    "red for places lost.")
+            st.plotly_chart(charts.driver_results_chart(rows, color), width="stretch",
+                            key="chart_driver_races", config={"displayModeBar": False})
     with right, st.container(border=True, key="card-driver-points"):
-        ui.label("Points through the season")
+        ui.label("Points & teammate battle")
+        team_drvs = drivers_of(season, team)
+        if len(team_drvs) >= 2 and driver in set(team_drvs["Driver"]):
+            ordered = pd.concat([team_drvs[team_drvs["Driver"] == driver],
+                                 team_drvs[team_drvs["Driver"] != driver]], ignore_index=True)
+            tables.team_h2h_bars(ordered, teammate_battles(season, team), color, mate_color)
         progress = points_by_round(season)
         leader = drivers[0]
-        mates = teammates(season, driver)[:1]
         lines = [(driver, driver, color)]
-        lines += [(m, f"{m} (leader)" if m == leader else m, color) for m in mates]
+        lines += [(m, f"{m} (leader)" if m == leader else m, mate_color) for m in mates]
         if leader != driver and leader not in mates:
             lines.append((leader, f"{leader} (leader)", season.colors.get(table.iloc[0]["Team"], "#888888")))
         ui.note("Points after each round, races and sprints, against "
                 + ("the teammate." if leader == driver or leader in mates else "the teammate and the leader."))
         st.plotly_chart(charts.points_progress_chart(progress, lines, season.rounds), width="stretch",
-                        key="chart_driver_points")
+                        key="chart_driver_points", config={"displayModeBar": False})
 
     left, right = st.columns([7, 4], gap="large")
     with left, st.container(border=True, key="card-driver-table"):
@@ -103,6 +127,8 @@ def render() -> None:
             ui.highlights(items)
         else:
             ui.note("Nothing stands out yet: no points finishes this season.")
+
+    driver_intro.render("f1", driver, year, display_name, team=" then ".join(teams))
     if season.missing:
         ui.note(f"Rounds not saved yet: {', '.join(map(str, season.missing))}.")
 
@@ -116,35 +142,32 @@ def teammates(season, driver: str) -> list[str]:
     return shared["Driver"].value_counts().index.tolist()
 
 
-def strips(rows: pd.DataFrame, me, season, driver: str) -> None:
+def strips(rows: pd.DataFrame, me, season, driver: str, table: pd.DataFrame, rank: int) -> None:
     races = len(rows)
     classified = rows[rows["Classified"] & rows["Position"].notna()]
     started = classified[classified["Grid"].notna() & (classified["Grid"] > 0)]
     gained = (started["Grid"] - started["Position"]).mean() if len(started) else float("nan")
     dnfs = int((~rows["Classified"] & ~rows["Dsq"]).sum())
+    pts_sub = None
+    if len(table) > 1:
+        if rank == 1:
+            lead = float(me["Points"] - table.iloc[1]["Points"])
+            pts_sub = f"+{lead:g} ahead of P2" if lead > 0 else "Level with P2"
+        else:
+            gap = float(table.iloc[0]["Points"] - me["Points"])
+            pts_sub = f"-{gap:g} to P1" if gap > 0 else "Level with P1"
+    started_at = rows.loc[rows["Grid"] > 0, "Grid"]
+    avg_grid = f"P{started_at.mean():.1f}" if len(started_at) else "–"
+    avg_fin = f"P{classified['Position'].mean():.1f}" if len(classified) else "–"
     primary = [
-        ui.stat("Points", f"{me['Points']:g}"),
+        ui.stat("Points", f"{me['Points']:g}", small=pts_sub),
+        ui.stat("Pts / race", f"{me['Points'] / races:.1f}" if races else "–"),
         ui.stat("Wins", str(me["Wins"])),
         ui.stat("Podiums", str(me["Podiums"])),
+        ui.stat("Poles", str(me["Poles"])),
+        ui.stat("Avg grid → finish", f"{avg_grid} → {avg_fin}",
+                small=f"{gained:+.1f} places / race" if pd.notna(gained) else None),
+        ui.stat("Fastest laps", str(me["FastestLaps"]), small=f"{me['LapsLed']} laps led"),
+        ui.stat("Retirements", str(dnfs), small=f"of {races}"),
     ]
-    battles = [teammate_battles(season, t) for t in rows["Team"].unique()]
-    mine = pd.concat(battles).query("Driver == @driver") if battles else pd.DataFrame()
-    started_at = rows.loc[rows["Grid"] > 0, "Grid"]
-    stats = [
-        ui.stat("Average grid", f"{started_at.mean():.1f}" if len(started_at) else "–"),
-        ui.stat("Average finish", f"{classified['Position'].mean():.1f}" if len(classified) else "–",
-                small="when classified"),
-        ui.stat("Places gained", f"{gained:+.1f}" if pd.notna(gained) else "–", small="a race",
-                tip="Grid slot minus finishing position, averaged over the races they finished"),
-        ui.stat("Points a race", f"{me['Points'] / races:.1f}" if races else "–"),
-    ]
-    if not mine.empty:
-        b = mine.sum(numeric_only=True)
-        primary.append(ui.stat("Beat teammate", f"{int(b['RaceWon'])}/{int(b['RaceOf'])}", small="races"))
-        stats.append(ui.stat("Beat teammate", f"{int(b['QualiWon'])}/{int(b['QualiOf'])}", small="qualifying"))
     ui.strip(primary)
-    with st.expander("More season statistics"):
-        ui.strip([ui.stat("Poles", str(me["Poles"])),
-                  ui.stat("Fastest laps", str(me["FastestLaps"])),
-                  ui.stat("Laps led", str(me["LapsLed"])),
-                  ui.stat("Retirements", str(dnfs), small=f"of {races}"), *stats])

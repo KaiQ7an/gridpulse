@@ -294,3 +294,35 @@ test('close chase frames both cars across long gaps and narrow viewports', () =>
     }
   }
 });
+
+test('drone camera varies near-far framing smoothly and keeps both cars in frame', () => {
+  const path=curvedPath(), drone=motion.createCameraRig(path,'drone');
+  const dists=[], heights=[];
+  for(let i=0;i<=120;i++){
+    const p=drone.update(i*3,1/30,i===0);
+    dists.push(Math.hypot(p.eye[0]-p.look[0],p.eye[2]-p.look[2]));
+    heights.push(p.eye[1]-p.look[1]);
+  }
+  assert.ok(Math.max(...dists)-Math.min(...dists)>2.5,'drone should sweep closer and farther');
+  assert.ok(Math.max(...heights)-Math.min(...heights)>1.5,'drone should vary altitude smoothly');
+  const dot=(a,b)=>a.reduce((v,x,i)=>v+x*b[i],0),sub=(a,b)=>a.map((x,i)=>x-b[i]);
+  const norm=a=>a.map(x=>x/Math.hypot(...a));
+  const anchor=[20,3,40], span=80, aspect=16/9, fov=48;
+  const p=motion.createCameraRig(path,'drone').update(100,0,true,{anchor,span,aspect,fov});
+  const f=norm(sub(p.look,p.eye)),r=norm([-f[2],0,f[0]]);
+  const u=[r[1]*f[2]-r[2]*f[1],r[2]*f[0]-r[0]*f[2],r[0]*f[1]-r[1]*f[0]];
+  for(const sign of [-1,1]){
+    const car=[anchor[0]+sign*span/2,anchor[1],anchor[2]];
+    const v=sub(car,p.eye),half=dot(v,f)*Math.tan((fov/2)*Math.PI/180);
+    assert.ok(Math.abs(dot(v,r))<half*aspect*.98);assert.ok(Math.abs(dot(v,u))<half*.98);
+  }
+});
+
+test('classify2026Mode lights up SM and OT flags cleanly without a corner badge', () => {
+  const pick = (r) => ({ available: r.available, sm: r.sm, ot: r.ot, tag: r.tag });
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:false,throttle:100,speed:310})),{available:false,sm:false,ot:false,tag:''});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:45,brake:0,speed:140,turnRate:0.08})),{available:true,sm:false,ot:false,tag:''});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:false,gapBehind:0.4})),{available:true,sm:true,ot:false,tag:'SM'});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:0.65})),{available:true,sm:true,ot:true,tag:'SM · OT'});
+  assert.deepEqual(pick(motion.classify2026Mode({hasThrottle:true,throttle:100,brake:0,speed:295,turnRate:0.01,isRaceLike:true,gapBehind:1.35})),{available:true,sm:true,ot:false,tag:'SM'});
+});

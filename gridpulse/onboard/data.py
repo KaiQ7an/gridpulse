@@ -13,7 +13,7 @@ from gridpulse.onboard.compare import corner_distances
 from gridpulse.onboard.quality import comparison_issues
 from gridpulse.session import TimingUnavailable, enable_cache, load_session, refused_recently, remember_refusal
 from gridpulse.sources import openf1
-from gridpulse.style import FALLBACK_TEAM_COLOR
+from gridpulse.style import FALLBACK_TEAM_COLOR, teammate_color
 
 SESSION_NAMES = {
     "Q": "Qualifying",
@@ -59,9 +59,10 @@ class OnboardData:
 
     @property
     def colors(self) -> tuple[str, str]:
+        base = team_color(self.ref.team_color)
         if self.comparison_colors:
-            return COMPARISON_COLORS
-        return team_color(self.ref.team_color), team_color(self.other.team_color)
+            return base, teammate_color(base, self.ref.team)
+        return base, team_color(self.other.team_color)
 
     @property
     def comparison_colors(self) -> bool:
@@ -70,7 +71,7 @@ class OnboardData:
 
     @property
     def dashes(self) -> tuple[str, str]:
-        return "solid", "solid"
+        return ("solid", "dash") if self.comparison_colors else ("solid", "solid")
 
     @property
     def labels(self) -> tuple[str, str]:

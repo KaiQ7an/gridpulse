@@ -199,7 +199,12 @@ def test_duel_view_and_quali_duel_selection_render_cleanly(monkeypatch):
     assert not q_at.exception
     assert q_at.selectbox(key="q_duel_a").value == "VER"
     assert q_at.selectbox(key="q_duel_b").value == "PER"
+    assert q_at.session_state["selected_race"] == (2026, 1, "Q")
     assert any(c.key == "chart_progression" for c in q_at.get("plotly_chart"))
+    q_at.button(key="q_duel_swap").click().run()
+    assert not q_at.exception
+    assert q_at.selectbox(key="q_duel_a").value == "PER"
+    assert q_at.selectbox(key="q_duel_b").value == "VER"
 
 
 def test_openf1_lap_telemetry_preserves_z_elevation(monkeypatch):
@@ -268,3 +273,5 @@ def test_sector_subset_uses_session_fastest_as_baseline():
     ideal = pd.DataFrame({"Driver": ["HAD", "PER"], "S1": [20, 19], "S2": [30, 31], "S3": [25, 26]})
     fig = charts.sector_gaps_chart(ideal, ["HAD"])
     assert list(fig.data[0].z[0]) == [1, 0, 0]
+    assert list(fig.data[0].text[0]) == ["+1.000", "fastest<br>30.000", "fastest<br>25.000"]
+    assert list(fig.data[0].customdata[0]) == ["20.000 s (+1.000)", "30.000 s (fastest)", "25.000 s (fastest)"]

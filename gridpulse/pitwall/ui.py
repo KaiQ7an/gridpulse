@@ -6,7 +6,9 @@ so the same markup reads well in Streamlit's light and dark themes.
 
 import html
 import json
+from base64 import b64encode
 from contextlib import contextmanager
+from functools import lru_cache
 
 import pandas as pd
 import streamlit as st
@@ -25,6 +27,48 @@ STATUS_STYLE = {  # track status -> (background, text)
     "Safety car": ("#F5B700", "#111111"),
     "Red flag": ("#E10600", "#FFFFFF"),
 }
+
+
+_F1_LOGO_SLUGS = (
+    ("racing bulls", "racingbulls"),
+    ("red bull", "redbullracing"),
+    ("aston martin", "astonmartin"),
+    ("mercedes", "mercedes"),
+    ("ferrari", "ferrari"),
+    ("mclaren", "mclaren"),
+    ("alpine", "alpine"),
+    ("williams", "williams"),
+    ("audi", "audi"),
+    ("haas", "haasf1team"),
+    ("cadillac", "cadillac"),
+)
+
+
+@lru_cache(maxsize=32)
+def team_logo_uri(team: str) -> str | None:
+    """Return a data URI for the bundled official F1 team logo, or None if unavailable."""
+    low = (team or "").lower()
+    slug = next((s for key, s in _F1_LOGO_SLUGS if key in low), None)
+    if not slug:
+        return None
+    path = styles.ASSETS / "logos" / "f1" / f"{slug}.webp"
+    if not path.is_file():
+        return None
+    return "data:image/webp;base64," + b64encode(path.read_bytes()).decode("ascii")
+
+
+def team_logo_badge(team: str, color: str, *, size: int = 44) -> str:
+    """Render a theme-safe dark-tinted team logo emblem, falling back to a team colour bar."""
+    uri = team_logo_uri(team)
+    if uri:
+        return (
+            f'<span class="pl-team-logo" style="--team:{color};width:{size}px;height:{size}px">'
+            f'<img src="{uri}" alt="{html.escape(team)} logo"></span>'
+        )
+    return (
+        f'<span style="display:inline-block;width:10px;height:0.9em;background:{color};'
+        f'border-radius:2px;margin-right:12px;vertical-align:-2px"></span>'
+    )
 
 
 def inject_css() -> None:

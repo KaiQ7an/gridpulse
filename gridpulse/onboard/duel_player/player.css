@@ -142,6 +142,53 @@ body {
   text-overflow: ellipsis;
 }
 
+.car-meta {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.aero-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(100, 116, 139, 0.10);
+  color: var(--gp-muted);
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.aero-badge.off {
+  opacity: 0.36;
+}
+
+.aero-badge.sm.on {
+  opacity: 1;
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 165, 233, 0.26);
+  color: #38bdf8;
+}
+
+.aero-badge.ot.on {
+  opacity: 1;
+  border-color: rgba(192, 132, 252, 0.90);
+  background: rgba(168, 85, 247, 0.30);
+  color: #e9d5ff;
+}
+
+body.theme-light .aero-badge.sm.on {
+  color: #0284c7;
+}
+
+body.theme-light .aero-badge.ot.on {
+  color: #7e22ce;
+}
+
 .tyre {
   display: inline-flex;
   align-items: center;
@@ -256,6 +303,49 @@ input[type="range"] {
 .badge {
   font-size: 11px;
   color: var(--gp-muted);
+}
+
+button.tcam-car {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #38bdf8;
+}
+
+body.theme-light button.tcam-car {
+  color: #0284c7;
+}
+
+button#gp_rec.recording {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
+}
+
+.jumps {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 7px;
+  flex-wrap: wrap;
+}
+
+.jumps:empty {
+  display: none;
+}
+
+.jumps-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--gp-muted);
+  margin-right: 2px;
+}
+
+.jump-chip {
+  padding: 2px 8px;
+  font-size: 10px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
 }
 
 @media (max-width: 440px) {

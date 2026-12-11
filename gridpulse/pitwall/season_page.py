@@ -17,6 +17,7 @@ from gridpulse.season.data import (
     seasons_saved,
     standings,
 )
+from gridpulse.style import teammate_color
 
 TOP_LINES = 6  # drivers drawn on the points chart
 
@@ -57,9 +58,14 @@ def render() -> None:
         tables.standings_table(drivers, season.colors, year)
     with right, st.container(border=True, key="card-season-progress"):
         ui.label("Points through the season")
-        ui.note(f"The current top {TOP_LINES}, followed through every round; teammates share a colour, the second dashed.")
-        lines = [(d.Driver, d.Driver, season.colors.get(d.Team, "#888888"))
-                 for d in drivers.head(TOP_LINES).itertuples()]
+        ui.note(f"The current top {TOP_LINES}, followed through every round; teammates use a lighter companion tone.")
+        seen_teams: set[str] = set()
+        lines = []
+        for d in drivers.head(TOP_LINES).itertuples():
+            base = season.colors.get(d.Team, "#888888")
+            col = teammate_color(base, d.Team) if d.Team in seen_teams else base
+            seen_teams.add(d.Team)
+            lines.append((d.Driver, d.Driver, col))
         st.plotly_chart(charts.points_progress_chart(progress, lines, season.rounds), width="stretch",
                         key="chart_season_progress")
         ui.label("Who led the championship")

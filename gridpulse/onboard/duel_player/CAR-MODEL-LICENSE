@@ -1,0 +1,9 @@
+Model asset: f1_car.glb (2.8 MB binary glTF)
+Source repository: https://github.com/markste-in/c42 (c42.glb)
+Repository license: WTFPL v2 (Do What The Fuck You Want To Public License)
+Base geometry credit: Alfa Romeo C42 AR presentation mesh, republished in markste-in/c42.
+
+Local GridPulse processing applied in Blender 5.3.0:
+- Reoriented to +X forward / +Y up, scaled tyres to FIA 18-inch diameter (0.720 m) at y = 0.000, and adjusted chassis X/Z footprint toward 2026 FIA dimensions (5.40 m length, 1.90 m width, 3.43 m wheelbase) while keeping all four wheels circular.
+- Separated independent centred wheel nodes (Wheel_FL, Wheel_FR, Wheel_RL, Wheel_RR) for distance-driven rotation and front steering.
+- Stripped sponsor/team livery PNGs in favour of dynamic 2026 team multi-zone PBR liveries and cleaned Pirelli sidewall texture.

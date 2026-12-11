@@ -38,13 +38,14 @@ def render(data: OnboardData, labels: tuple[str, str], *, key_prefix: str = "due
                 data.other.driver, data.other.lap_number)
     gif_state_key = f"{key_prefix}_gif_ready"
     with st.container(horizontal=True, vertical_alignment="center"):
-        if st.button("Export video (.gif)", key=f"{key_prefix}_make_gif", icon=":material/movie:"):
+        if st.button("Export 2D map (.gif)", key=f"{key_prefix}_make_gif", icon=":material/movie:"):
             st.session_state[gif_state_key] = cache_id
         if st.session_state.get(gif_state_key) == cache_id:
-            with st.spinner("Rendering animated GIF..."):
+            with st.spinner("Rendering 2D map GIF..."):
                 gif_bytes = _cached_gif(cache_id, duel)
             fname = (f"gridpulse-duel-{data.ref.driver}-L{data.ref.lap_number}-"
                      f"{data.other.driver}-L{data.other.lap_number}.gif")
-            st.download_button("Download .gif video", gif_bytes, file_name=fname, mime="image/gif",
+            st.download_button("Download 2D .gif", gif_bytes, file_name=fname, mime="image/gif",
                                icon=":material/download:", on_click="ignore", key=f"{key_prefix}_dl_gif")
-    ui.note("Play/Pause, 0.5×–4× speed, camera views and the timeline control the same lap replay.")
+    ui.note("Use ● Rec inside the player to capture live 3D / Drone / T-Cam WebM video; "
+            "Export 2D map (.gif) generates a lightweight 2D track-view summary.")

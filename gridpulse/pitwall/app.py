@@ -625,6 +625,14 @@ def race_page() -> None:
         st.sidebar.link_button("Compare these drivers", url("onboard", year=year, round=round_number,
                                                          session=kind, drivers=",".join(ss.focus)),
                                icon=":material/compare_arrows:")
+        if ss.get("lap", 1) >= 2:
+            st.sidebar.link_button(f"Compare Lap {ss.lap} onboard", url("onboard", year=year, round=round_number,
+                                                                        session=kind, drivers=",".join(ss.focus),
+                                                                        mode="laps", lap_a=ss.lap, lap_b=ss.lap),
+                                   icon=":material/speed:")
+    st.sidebar.link_button("Qualifying results", url("qualifying", year=year, round=round_number,
+                                                     session="SQ" if kind == "S" else "Q"),
+                           icon=":material/timer:")
     ui.sidebar_footer()
 
     sprint = race.session_name == "Sprint"

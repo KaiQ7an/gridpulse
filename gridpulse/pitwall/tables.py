@@ -157,16 +157,18 @@ def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_u
     st.html(f'<div class="pl-qwrap"><div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>')
 
 
-def team_drivers(drivers, battles, color: str, *, year: int | None = None) -> None:
-    """A card per driver of a team: season numbers and how they fared against their teammate."""
+def team_drivers(drivers, battles, color: str, *, year: int | None = None,
+                 alt_color: str | None = None, show_h2h: bool = True) -> None:
+    """A card per driver of a team: season numbers and optional teammate H2H line."""
     battle = battles.set_index("Driver") if len(battles) else battles
     cards = []
-    for d in drivers.itertuples():
+    for idx, d in enumerate(drivers.itertuples()):
+        dot_color = color if idx == 0 or not alt_color else alt_color
         nums = [("Races", d.Races), ("Points", f"{d.Points:.0f}"), ("Wins", d.Wins), ("Podiums", d.Podiums),
                 ("Best", f"P{d.Best}" if d.Best else "–"),
                 ("Avg finish", f"{d.AverageFinish:.1f}" if pd.notna(d.AverageFinish) else "–"), ("DNFs", d.Dnf)]
         h2h = ""
-        if d.Driver in getattr(battle, "index", []):
+        if show_h2h and d.Driver in getattr(battle, "index", []):
             b = battle.loc[d.Driver]
             parts = []
             if b["QualiOf"]:
@@ -181,9 +183,105 @@ def team_drivers(drivers, battles, color: str, *, year: int | None = None) -> No
         name = html.escape(d.FullName)
         if year is not None:
             name = f'<a href="./drivers?year={year}&driver={d.Driver}" target="_self">{name}</a>'
-        cards.append(f'<div class="pl-drv"><div class="name">{driver_dot(color)}{name}'
+        cards.append(f'<div class="pl-drv"><div class="name">{driver_dot(dot_color)}{name}'
                      f'<span class="code">{html.escape(d.Driver)}</span></div><div class="nums">{cells}</div>{h2h}</div>')
     st.html("".join(cards))
+
+
+def team_h2h_bars(drivers, battles, color: str, alt_color: str) -> None:
+    """Visual split bars comparing the team's two main drivers on points, qualifying and races."""
+    if len(drivers) < 2:
+        return
+    top2 = drivers.sort_values("Races", ascending=False).head(2).reset_index(drop=True)
+    d1, d2 = top2.iloc[0], top2.iloc[1]
+    battle = battles.set_index("Driver") if len(battles) else pd.DataFrame()
+    rows_html = ['<div class="pl-h2h-title">Against their teammate</div>']
+
+    def split_bar(title: str, left_val: float, right_val: float, left_txt: str, right_txt: str, sub: str = "") -> str:
+        total = max(left_val + right_val, 1e-6)
+        lp = max(0.0, min(100.0, 100.0 * left_val / total))
+        rp = 100.0 - lp
+        sub_html = f'<span class="sub">{html.escape(sub)}</span>' if sub else ""
+        return (
+            f'<div class="pl-h2h-row">'
+            f'<div class="pl-h2h-top"><span class="l">{html.escape(left_txt)}</span>'
+            f'<span class="mid">{html.escape(title)}{sub_html}</span>'
+            f'<span class="r">{html.escape(right_txt)}</span></div>'
+            f'<div class="pl-h2h-track">'
+            f'<span class="seg-l" style="width:{lp:.1f}%;background:{color}"></span>'
+            f'<span class="seg-r" style="width:{rp:.1f}%;background:{alt_color}"></span>'
+            f'</div></div>'
+        )
+
+    rows_html.append(split_bar("Points", float(d1.Points), float(d2.Points),
+                               f"{d1.Driver} {d1.Points:.0f}", f"{d2.Points:.0f} {d2.Driver}"))
+    if d1.Driver in battle.index:
+        b = battle.loc[d1.Driver]
+        if b["QualiOf"]:
+            qw1 = int(b["QualiWon"])
+            qw2 = int(b["QualiOf"] - qw1)
+            gap_str = f" · median {b['QualiGap']:+.3f}s" if pd.notna(b["QualiGap"]) else ""
+            rows_html.append(split_bar("Qualifying", qw1, qw2, f"{d1.Driver} {qw1}", f"{qw2} {d2.Driver}", gap_str))
+        if b["RaceOf"]:
+            rw1 = int(b["RaceWon"])
+            rw2 = int(b["RaceOf"] - rw1)
+            rows_html.append(split_bar("Race", rw1, rw2, f"{d1.Driver} {rw1}", f"{rw2} {d2.Driver}"))
+    st.html('<div class="pl-h2h-card">' + "".join(rows_html) + "</div>")
+
+
+def team_weekend_log(season, team: str, main_drivers: list[str], year: int) -> None:
+    """Round-by-round team scorecard with Q→R context and direct Replay, Qualifying and Onboard links."""
+    if season.rounds.empty or not main_drivers:
+        return
+    team_res = season.results[season.results["Team"] == team]
+    gp = team_res[team_res["Kind"] == "R"]
+    quali = season.quali[season.quali["Team"] == team] if not season.quali.empty else pd.DataFrame()
+    pts_by_rnd = team_res.groupby("Round")["Points"].sum()
+    d1 = main_drivers[0]
+    d2 = main_drivers[1] if len(main_drivers) > 1 else None
+    head = (
+        f'<div class="pl-tlog head"><span>Rd</span><span>Grand Prix</span>'
+        f'<span class="num">{html.escape(d1)} (Q→R)</span>'
+        + (f'<span class="num">{html.escape(d2)} (Q→R)</span>' if d2 else "<span></span>")
+        + '<span class="num">Pts</span><span class="num">Jump</span></div>'
+    )
+    rows_out = []
+    for rnd_row in season.rounds.sort_values("Round", ascending=False).itertuples():
+        rnd = int(rnd_row.Round)
+        ev = html.escape(str(rnd_row.Location))
+        sub = gp[gp["Round"] == rnd].set_index("Driver")
+        qsub = quali[quali["Round"] == rnd].set_index("Driver") if not quali.empty else pd.DataFrame()
+
+        def cell_for(frame: pd.DataFrame, qframe: pd.DataFrame, code: str | None) -> str:
+            if not code or code not in frame.index:
+                return '<span class="num"><span class="pl-pos none">–</span></span>'
+            r = frame.loc[code]
+            if isinstance(r, pd.DataFrame):
+                r = r.iloc[0]
+            q_html = ""
+            if code in qframe.index:
+                qr = qframe.loc[code]
+                if isinstance(qr, pd.DataFrame):
+                    qr = qr.iloc[0]
+                if pd.notna(qr["Position"]):
+                    q_html = f'<span class="muted q-mini">Q{int(qr["Position"])}→</span>'
+            return f'<span class="num">{q_html}{position_cell(r["Position"], bool(r["Classified"]), bool(r["Dsq"]))}</span>'
+
+        tpts = float(pts_by_rnd.get(rnd, 0.0))
+        pts_txt = f"{tpts:g}" if tpts else '<span class="muted">0</span>'
+        drv_param = f"{d1},{d2}" if d2 else d1
+        links = (
+            f'<a href="./?year={year}&round={rnd}&drivers={drv_param}" target="_self">Race</a> · '
+            f'<a href="./qualifying?year={year}&round={rnd}&drivers={drv_param}" target="_self">Quali</a>'
+            + (f' · <a href="./onboard?year={year}&round={rnd}&session=Q&drivers={drv_param}" target="_self">Onboard</a>'
+               if d2 else "")
+        )
+        rows_out.append(
+            f'<div class="pl-tlog"><span class="muted">R{rnd}</span><span>{ev}</span>'
+            f'{cell_for(sub, qsub, d1)}{cell_for(sub, qsub, d2)}<span class="num"><b>{pts_txt}</b></span>'
+            f'<span class="num links">{links}</span></div>'
+        )
+    st.html('<div class="pl-tlog-wrap">' + head + "".join(rows_out) + "</div>")
 
 
 def position_cell(position, classified: bool = True, dsq: bool = False, pole: bool = False,

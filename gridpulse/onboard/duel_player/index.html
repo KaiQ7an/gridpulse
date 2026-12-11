@@ -12,6 +12,9 @@
     <div class="views">
       <button class="cam active" data-v="3d">3D Chase</button>
       <button class="cam" data-v="close" title="Lower rear-quarter camera; both cars stay in frame">Close chase</button>
+      <button class="cam" data-v="drone" title="Dynamic FPV-style drone camera with push-in and pull-out sweep">Drone</button>
+      <button class="cam" data-v="tcam" title="Broadcast T-Cam onboard view">T-Cam</button>
+      <button class="tcam-car" id="gp_tcam_car" style="display:none" title="Switch T-Cam onboard car">⇄ Car</button>
       <button class="cam" data-v="2d">2D Chase</button>
       <button class="cam" data-v="map">Full Map</button>
       <button class="ov-btn active" id="gp_ov" title="Toggle mini-map, corner signs &amp; analysis annotations">Overlays</button>
@@ -26,7 +29,7 @@
     <div class="car">
       <div class="car-head">
         <span class="car-name"><span class="dot" id="gp_dot0"></span><span class="tyre" id="gp_tyre0">?</span><span id="gp_lbl0">Driver 1</span></span>
-        <span class="badge" id="gp_s0">On lap</span>
+        <span class="car-meta"><span class="aero-badge sm off" id="gp_sm0" title="Straight Mode (active aero, schematic from full-throttle straight)">SM</span><span class="aero-badge ot off" id="gp_ot0" title="Overtake Mode (&lt;1.0s race gap window, schematic)">OT</span><span class="badge" id="gp_s0">On lap</span></span>
       </div>
       <div class="lap-context" id="gp_context0"></div>
     <div class="metrics">
@@ -39,7 +42,7 @@
     <div class="car">
       <div class="car-head">
         <span class="car-name"><span class="dot" id="gp_dot1"></span><span class="tyre" id="gp_tyre1">?</span><span id="gp_lbl1">Driver 2</span></span>
-        <span class="badge" id="gp_s1">On lap</span>
+        <span class="car-meta"><span class="aero-badge sm off" id="gp_sm1" title="Straight Mode (active aero, schematic from full-throttle straight)">SM</span><span class="aero-badge ot off" id="gp_ot1" title="Overtake Mode (&lt;1.0s race gap window, schematic)">OT</span><span class="badge" id="gp_s1">On lap</span></span>
       </div>
       <div class="lap-context" id="gp_context1"></div>
     <div class="metrics">
@@ -58,11 +61,14 @@
     <button class="spd active" data-s="1">1×</button>
     <button class="spd" data-s="2">2×</button>
     <button class="spd" data-s="4">4×</button>
+    <button id="gp_rec" title="Record live 3D/Drone/T-Cam clip as WebM video">● Rec</button>
   </div>
+  <div class="jumps" id="gp_jumps"></div>
 </div>
 <script src="./three.min.js"></script>
-<script src="./motion.js?v=motion10"></script>
-<script src="./chase3d.js?v=motion10"></script>
-<script src="./player.js?v=motion10"></script>
+<script src="./GLTFLoader.js?v=motion25"></script>
+<script src="./motion.js?v=motion25"></script>
+<script src="./chase3d.js?v=motion25"></script>
+<script src="./player.js?v=motion25"></script>
 </body>
 </html>

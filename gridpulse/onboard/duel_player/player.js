@@ -14,6 +14,7 @@
     view: "3d",
     overlays: true,
     hasWebGL: false,
+    carModel: "procedural",
     drawCalls: 0,
     triangles: 0,
     surfaceCorrections: 0,
@@ -30,6 +31,7 @@
     rootEl.dataset.view = stats.view;
     rootEl.dataset.overlays = String(stats.overlays);
     rootEl.dataset.webgl = String(stats.hasWebGL);
+    rootEl.dataset.carModel = stats.carModel;
     rootEl.dataset.drawCalls = String(stats.drawCalls);
     rootEl.dataset.triangles = String(stats.triangles);
     rootEl.dataset.surfaceCorrections = String(stats.surfaceCorrections);
@@ -49,6 +51,9 @@
   const rstBtn = document.getElementById("gp_rst");
   const ovBtn = document.getElementById("gp_ov");
   const sc = document.getElementById("gp_sc");
+  const tcamCarBtn = document.getElementById("gp_tcam_car");
+  const recBtn = document.getElementById("gp_rec");
+  const jumpsEl = document.getElementById("gp_jumps");
 
   // Procedural patterns for 2D Chase compatibility mode
   const grain = document.createElement("canvas");
@@ -82,9 +87,14 @@
   let playing = true;
   let speed = 1;
   let view = "3d";
+  let tcamTarget = "ref";
   let overlays = true;
   let cvDpr = 1;
   let destroyed = false;
+  let recorder = null;
+  let recChunks = [];
+  let recCanvas = null;
+  let recCtx = null;
 
   let rafId = null;
   let lastTs = null;
@@ -178,7 +188,7 @@
   function segColor(who) {
     if (!D) return "rgba(148,163,184,0.45)";
     const rCol = D.ref.color;
-    const oCol = D.other.dashed || D.other.color.toLowerCase() === rCol.toLowerCase() ? "#F59E0B" : D.other.color;
+    const oCol = D.other.color.toLowerCase() === rCol.toLowerCase() ? shadeHex(rCol, 72) : D.other.color;
     return who === "ref" ? rCol : who === "other" ? oCol : "rgba(148,163,184,0.45)";
   }
 
@@ -257,18 +267,62 @@
         ctx.lineWidth = 2 * s;
         ctx.stroke();
       }
+      // Start/finish tick on mini-map
+      const sf0 = toMini(wt[0][0], wt[0][1]);
+      const sf1 = toMini(wt[1][0], wt[1][1]);
+      const sdx = sf1[0] - sf0[0], sdy = sf1[1] - sf0[1];
+      const slen = Math.hypot(sdx, sdy) || 1;
+      const snx = (-sdy / slen) * 4.5 * s, sny = (sdx / slen) * 4.5 * s;
+      ctx.beginPath();
+      ctx.moveTo(sf0[0] - snx, sf0[1] - sny);
+      ctx.lineTo(sf0[0] + snx, sf0[1] + sny);
+      ctx.strokeStyle = "#f8fafc";
+      ctx.lineWidth = 1.6 * s;
+      ctx.stroke();
     }
 
-    [D.other, D.ref].forEach(function (c) {
+    // Corner numbers on mini-map (spaced cleanly so they never clutter)
+    const miniCornerPts = [];
+    ctx.font = "600 " + Math.round(7.5 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    (D.corners || []).forEach(function (c) {
+      const pt = toMini(c.mx, c.my);
+      if (miniCornerPts.some(function (q) { return Math.hypot(q[0] - pt[0], q[1] - pt[1]) < 15 * s; })) return;
+      miniCornerPts.push(pt);
+      ctx.fillStyle = "rgba(203, 213, 225, 0.72)";
+      ctx.fillText(String(c.label || "").replace("T", ""), pt[0], pt[1]);
+    });
+
+    // Car dots + driver code labels on mini-map
+    const miniCars = [D.other, D.ref].map(function (c) {
       const p = duelMotion.pose(c === D.ref, curT);
       const pt = toMini(p.x, p.z);
+      return { car: c, x: pt[0], y: pt[1] };
+    });
+    miniCars.forEach(function (mc) {
       ctx.beginPath();
-      ctx.arc(pt[0], pt[1], 3.8 * s, 0, Math.PI * 2);
-      ctx.fillStyle = c.color;
+      ctx.arc(mc.x, mc.y, 3.8 * s, 0, Math.PI * 2);
+      ctx.fillStyle = mc.car.color;
       ctx.fill();
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 1.1 * s;
       ctx.stroke();
+    });
+    ctx.font = "700 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+    const closeDots = miniCars.length === 2 && Math.hypot(miniCars[0].x - miniCars[1].x, miniCars[0].y - miniCars[1].y) < 20 * s;
+    miniCars.forEach(function (mc, idx) {
+      const dy = closeDots ? (idx === 0 ? 10 * s : -10 * s) : -9 * s;
+      const lx = Math.max(mx0 + 16 * s, Math.min(mx0 + mw - 16 * s, mc.x));
+      const ly = Math.max(my0 + 9 * s, Math.min(my0 + mh - 8 * s, mc.y + dy));
+      ctx.fillStyle = "rgba(10, 15, 24, 0.82)";
+      ctx.beginPath();
+      ctx.roundRect(lx - 13 * s, ly - 5.5 * s, 26 * s, 11 * s, 3 * s);
+      ctx.fill();
+      ctx.fillStyle = mc.car.color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(mc.car.code, lx, ly + 0.5);
     });
 
     const rsNow = duelMotion.pose(true, curT).fraction * D.lap_m;
@@ -455,10 +509,31 @@
     const rSteer = Math.max(-0.34, Math.min(0.34, (duelMotion.pose(true, Math.min(maxT, curT + 0.25)).ang - rang) * 1.35));
     const oSteer = Math.max(-0.34, Math.min(0.34, (duelMotion.pose(false, Math.min(maxT, curT + 0.25)).ang - oang) * 1.35));
     const overlap = Math.hypot(rmx - omx, rmy - omy) < 3.8;
+    const modes = getCarModes(curT);
     [
-      { car: D.other, mx: omx, my: omy, ang: oang, steer: oSteer, brk: oBrk, isRef: false, alpha: overlap ? 0.65 : 1 },
-      { car: D.ref, mx: rmx, my: rmy, ang: rang, steer: rSteer, brk: rBrk, isRef: true, alpha: 1 },
+      { car: D.other, mx: omx, my: omy, ang: oang, steer: oSteer, brk: oBrk, isRef: false, alpha: overlap ? 0.65 : 1, mode: modes[1] },
+      { car: D.ref, mx: rmx, my: rmy, ang: rang, steer: rSteer, brk: rBrk, isRef: true, alpha: 1, mode: modes[0] },
     ].forEach(function (item) {
+      if (item.mode && (item.mode.sm || item.mode.ot)) {
+        ctx.save();
+        ctx.translate(item.mx, item.my);
+        ctx.rotate(item.ang);
+        if (item.mode.ot) {
+          ctx.fillStyle = "rgba(168,85,247,0.45)";
+          ctx.beginPath();
+          ctx.ellipse(-2.95, 0, 0.72, 0.42, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.strokeStyle = "rgba(56,189,248,0.72)";
+        ctx.lineWidth = 0.08;
+        [-0.50, 0.50].forEach(function (wz) {
+          ctx.beginPath();
+          ctx.moveTo(-2.55, wz);
+          ctx.lineTo(-3.65, wz);
+          ctx.stroke();
+        });
+        ctx.restore();
+      }
       if (overlays) {
         const tail = [];
         for (let k = 14; k >= 0; k--) {
@@ -720,12 +795,38 @@
     drawMapCar(toXY, rPt[0], rPt[1], D.ref, curT, true, W, H, s);
   }
 
+  function getCarModes(t) {
+    if (!D || !duelMotion || !GridPulseMotion.classify2026Mode) {
+      return [{ available: false, sm: false, ot: false, tag: "" }, { available: false, sm: false, ot: false, tag: "" }];
+    }
+    const maxT = D.times[D.times.length - 1] || 1;
+    const g = duelMotion.gap(t);
+    const isRaceLike = D.session === "R" || D.session === "S";
+    return [true, false].map(function (isRef) {
+      const car = isRef ? D.ref : D.other;
+      const p0 = duelMotion.pose(isRef, t);
+      const p1 = duelMotion.pose(isRef, Math.min(maxT, t + 0.15));
+      const dAng = Math.atan2(Math.sin(p1.ang - p0.ang), Math.cos(p1.ang - p0.ang));
+      const gapBehind = isRef ? (g > 0 ? g : 0) : (g < 0 ? -g : 0);
+      return GridPulseMotion.classify2026Mode({
+        hasThrottle: car.has_throttle !== false,
+        throttle: sampleAt(car.throttle, t),
+        brake: car.has_brake === false ? 0 : sampleAt(car.brake, t),
+        speed: sampleAt(car.speed, t),
+        turnRate: dAng,
+        isRaceLike: isRaceLike,
+        gapBehind: gapBehind,
+      });
+    });
+  }
+
   function updateHud() {
     if (!D) return;
     const maxT = D.times[D.times.length - 1] || 1;
     tEl.textContent = fmt(curT);
     sc.value = Math.round((curT / maxT) * 1000);
     const g = duelMotion.gap(curT);
+    const modes = getCarModes(curT);
     if (Math.abs(g) < 0.005) {
       gapEl.textContent = "Even";
       gapEl.style.color = "";
@@ -761,6 +862,11 @@
         bbEl.style.width = br + "%";
       }
       document.getElementById("gp_s" + i).textContent = curT >= car.duration ? "Finished " + fmt(car.duration) : "On lap";
+      const smEl = document.getElementById("gp_sm" + i);
+      const otEl = document.getElementById("gp_ot" + i);
+      const m = modes[i];
+      if (smEl) smEl.className = "aero-badge sm " + (m && m.sm ? "on" : "off");
+      if (otEl) otEl.className = "aero-badge ot " + (m && m.ot ? "on" : "off");
     });
   }
 
@@ -768,25 +874,38 @@
     if (!D || !proj) return;
     const s = cvDpr;
     const g = duelMotion.gap(curT);
+    const modes = getCarModes(curT);
     const gapAbs = Math.abs(g);
     const hasGap = gapAbs >= 0.005;
+    const refAhead = hasGap && g > 0;
+    const otherAhead = hasGap && g < 0;
+    const tag = function (m) {
+      return m && m.tag ? " · " + m.tag : "";
+    };
     const items = [
       {
         car: D.other,
         pt: proj.otherScreen,
-        text: D.other.code + (hasGap ? " " + GridPulseMotion.signedDelta(g, false, 2) + "s" : ""),
+        text: D.other.code + (otherAhead ? " " + GridPulseMotion.signedDelta(g, false, 2) + "s" : "") + tag(modes[1]),
         isRef: false,
+        isAhead: otherAhead,
       },
       {
         car: D.ref,
         pt: proj.refScreen,
-        text: D.ref.code + (hasGap ? " " + GridPulseMotion.signedDelta(g, true, 2) + "s" : ""),
+        text: D.ref.code + (refAhead ? " " + GridPulseMotion.signedDelta(g, true, 2) + "s" : "") + tag(modes[0]),
         isRef: true,
+        isAhead: refAhead,
       },
     ].filter(function (item) {
       return !!item.pt;
     });
     if (!items.length) return;
+
+    const pRef = duelMotion.pose(true, curT);
+    const pOther = duelMotion.pose(false, curT);
+    const carSep = Math.hypot(pRef.x - pOther.x, pRef.z - pOther.z);
+    let prox = Math.max(0, Math.min(1, (7.5 - carSep) / 4.5));
 
     ctx.save();
     ctx.font = "700 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
@@ -806,6 +925,7 @@
       const ox = Math.min(a.bx + a.bw, b.bx + b.bw) - Math.max(a.bx, b.bx);
       const oy = Math.min(a.by + a.bh, b.by + b.bh) - Math.max(a.by, b.by);
       if (ox > -6 * s && oy > -4 * s) {
+        prox = Math.max(prox, 0.72);
         // Nudge both labels upward and slightly apart horizontally so neither occludes either car
         b.by = Math.max(10 * s, b.by - 20 * s);
         b.bx = Math.max(10 * s, Math.min(W - b.bw - 10 * s, b.px + 10 * s));
@@ -815,6 +935,7 @@
 
     boxes.forEach(function (box) {
       const col = box.item.isRef ? box.item.car.color : segColor("other");
+      ctx.globalAlpha = box.item.isAhead ? (1 - 0.35 * prox) : (1 - 0.58 * prox);
       ctx.strokeStyle = "rgba(255,255,255,0.28)";
       ctx.lineWidth = s;
       ctx.beginPath();
@@ -842,6 +963,97 @@
     ctx.restore();
   }
 
+  function drawTcamHudOverlay(W, H, modes) {
+    if (!D || !overlays || stats.view !== "3d-tcam") return;
+    const isOther = tcamTarget === "other";
+    const car = isOther ? D.other : D.ref;
+    const mode = isOther ? modes[1] : modes[0];
+    const spd = Math.round(sampleAt(car.speed, curT));
+    const gear = car.has_gear === false ? "—" : (stepAt(car.gear, curT) || "-");
+    const thr = car.has_throttle === false ? 0 : Math.max(0, Math.min(100, sampleAt(car.throttle, curT)));
+    const brk = car.has_brake === false ? 0 : Math.max(0, Math.min(100, sampleAt(car.brake, curT)));
+    const s = cvDpr;
+    const pw = Math.min(W - 24 * s, 304 * s);
+    const ph = 42 * s;
+    const px = (W - pw) * 0.5;
+    const py = H - ph - 12 * s;
+
+    ctx.save();
+    ctx.fillStyle = "rgba(10, 14, 22, 0.78)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.18)";
+    ctx.lineWidth = s;
+    ctx.beginPath();
+    ctx.roundRect(px, py, pw, ph, 10 * s);
+    ctx.fill();
+    ctx.stroke();
+
+    // Team accent stripe
+    ctx.fillStyle = car.color || "#38bdf8";
+    ctx.beginPath();
+    ctx.roundRect(px, py, 4 * s, ph, [10 * s, 0, 0, 10 * s]);
+    ctx.fill();
+
+    // Driver code + T-CAM tag
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "800 " + Math.round(11 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(car.code, px + 11 * s, py + 15 * s);
+    ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
+    ctx.font = "700 " + Math.round(7.5 * s) + "px -apple-system,sans-serif";
+    ctx.fillText("T-CAM", px + 11 * s, py + 29 * s);
+
+    // Speed & Gear
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "800 " + Math.round(15 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "right";
+    ctx.fillText(String(spd), px + 104 * s, py + 18 * s);
+    ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
+    ctx.font = "600 " + Math.round(7.5 * s) + "px -apple-system,sans-serif";
+    ctx.fillText("KM/H", px + 104 * s, py + 31 * s);
+
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = "800 " + Math.round(14 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("G" + gear, px + 132 * s, py + 21 * s);
+
+    // Throttle & Brake bars
+    const bx = px + 154 * s;
+    const bw = 82 * s;
+    ctx.fillStyle = "rgba(148, 163, 184, 0.22)";
+    ctx.beginPath();
+    ctx.roundRect(bx, py + 11 * s, bw, 6 * s, 3 * s);
+    ctx.roundRect(bx, py + 24 * s, bw, 6 * s, 3 * s);
+    ctx.fill();
+    ctx.fillStyle = "#22c55e";
+    ctx.beginPath();
+    ctx.roundRect(bx, py + 11 * s, bw * (thr / 100), 6 * s, 3 * s);
+    ctx.fill();
+    ctx.fillStyle = "#ef4444";
+    ctx.beginPath();
+    ctx.roundRect(bx, py + 24 * s, bw * (brk / 100), 6 * s, 3 * s);
+    ctx.fill();
+
+    // SM / OT lamps
+    const lamps = [
+      { txt: "SM", on: !!(mode && mode.sm), bg: "rgba(14,165,233,0.3)", fg: "#38bdf8", x: px + pw - 56 * s },
+      { txt: "OT", on: !!(mode && mode.ot), bg: "rgba(168,85,247,0.34)", fg: "#e9d5ff", x: px + pw - 29 * s },
+    ];
+    ctx.font = "800 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+    ctx.textAlign = "center";
+    lamps.forEach(function (l) {
+      ctx.fillStyle = l.on ? l.bg : "rgba(100,116,139,0.14)";
+      ctx.strokeStyle = l.on ? l.fg : "rgba(148,163,184,0.22)";
+      ctx.beginPath();
+      ctx.roundRect(l.x, py + 12 * s, 23 * s, 18 * s, 4 * s);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = l.on ? l.fg : "rgba(148,163,184,0.45)";
+      ctx.fillText(l.txt, l.x + 11.5 * s, py + 21.5 * s);
+    });
+    ctx.restore();
+  }
+
   function renderFrame(dt, snapped) {
     if (destroyed || !D) return;
     const W = cv2d.width;
@@ -850,6 +1062,7 @@
 
     if (view === "3d" && chase3d) {
       cv3d.style.display = "block";
+      const modes = getCarModes(curT);
       const proj = chase3d.renderFrame({
         dt: dt,
         time: curT,
@@ -864,9 +1077,12 @@
         oThrottle: D.other.has_throttle === false ? 0 : sampleAt(D.other.throttle, curT),
         rBrake: D.ref.has_brake === false ? 0 : sampleAt(D.ref.brake, curT),
         oBrake: D.other.has_brake === false ? 0 : sampleAt(D.other.brake, curT),
+        rMode: modes[0],
+        oMode: modes[1],
       });
       drawMiniMapOverlay(W, H);
       drawCarLabels3D(W, H, proj);
+      drawTcamHudOverlay(W, H, modes);
     } else if (view === "2d") {
       cv3d.style.display = "none";
       drawChase2D(W, H, dt);
@@ -875,6 +1091,11 @@
       drawFullMap(W, H);
     }
     updateHud();
+    if (recorder && recorder.state === "recording" && recCanvas && recCtx) {
+      recCtx.clearRect(0, 0, recCanvas.width, recCanvas.height);
+      if (view === "3d" && chase3d) recCtx.drawImage(cv3d, 0, 0, recCanvas.width, recCanvas.height);
+      recCtx.drawImage(cv2d, 0, 0, recCanvas.width, recCanvas.height);
+    }
     const ref = duelMotion.pose(true,curT), other = duelMotion.pose(false,curT);
     rootEl.dataset.refX=String(ref.x);rootEl.dataset.refZ=String(ref.z);
     rootEl.dataset.otherX=String(other.x);rootEl.dataset.otherZ=String(other.z);
@@ -971,7 +1192,12 @@
       const context = document.getElementById("gp_context" + i);
       const identity = document.createElement("div");
       identity.className = "lap-identity";
-      identity.textContent = (car.part ? car.part + " · " : "") + "L" + car.lap_number + " · " + fmt(car.duration);
+      const hasLapInLabel = /\bL\d+\b/.test(car.label || "");
+      const idParts = [];
+      if (car.part) idParts.push(car.part);
+      if (!hasLapInLabel && car.lap_number != null) idParts.push("L" + car.lap_number);
+      idParts.push(fmt(car.duration));
+      identity.textContent = idParts.join(" · ");
       context.replaceChildren(identity);
       if (car.sectors) {
         const sectors = document.createElement("div");
@@ -986,7 +1212,67 @@
       }
     });
 
+    function syncTcamButton() {
+      if (!tcamCarBtn || !D) return;
+      const onTcam = stats.view === "3d-tcam";
+      tcamCarBtn.style.display = onTcam ? "inline-flex" : "none";
+      const code = tcamTarget === "other" ? D.other.code : D.ref.code;
+      tcamCarBtn.textContent = "⇄ " + code;
+    }
+
+    function timeForDistance(targetM) {
+      if (!D || !D.ref || !D.ref.s || !D.times || !D.times.length) return 0;
+      const arr = D.ref.s;
+      for (let i = 0; i < arr.length; i++) {
+        if (arr[i] >= targetM) return D.times[i];
+      }
+      return D.times[D.times.length - 1] || 0;
+    }
+
+    function buildJumpChips() {
+      if (!jumpsEl || !D) return;
+      jumpsEl.replaceChildren();
+      const maxT = D.times[D.times.length - 1] || 1;
+      const targets = [{ label: "Start", t: 0 }];
+      const secs = D.ref.sectors || [];
+      if (secs[0] != null) targets.push({ label: "S2", t: Math.max(0, secs[0] - 0.8) });
+      if (secs[0] != null && secs[1] != null) targets.push({ label: "S3", t: Math.max(0, secs[0] + secs[1] - 0.8) });
+      const zones = (D.zones || []).slice(0, 5);
+      zones.forEach(function (z) {
+        const tm = Math.max(0, timeForDistance(z.s0 || 0) - 1.0);
+        const tag = z.type ? z.type.replace(/corner/i, "").trim() : "Zone";
+        const delta = z.gain != null ? " " + (z.gain >= 0 ? "+" : "") + z.gain.toFixed(2) + "s" : "";
+        targets.push({ label: tag + delta, t: Math.min(maxT, tm), title: (z.type || "") + " (" + D.ref.code + delta + ")" });
+      });
+      if (!zones.length && D.corners && D.corners.length) {
+        const step = Math.max(1, Math.floor(D.corners.length / 5));
+        for (let i = 0; i < D.corners.length && targets.length < 8; i += step) {
+          const c = D.corners[i];
+          targets.push({ label: c.label || ("T" + (i + 1)), t: Math.max(0, timeForDistance(c.d || 0) - 1.2) });
+        }
+      }
+      if (targets.length <= 1) return;
+      const lbl = document.createElement("span");
+      lbl.className = "jumps-lbl";
+      lbl.textContent = "Jump:";
+      jumpsEl.appendChild(lbl);
+      targets.forEach(function (item) {
+        const btn = document.createElement("button");
+        btn.className = "jump-chip";
+        btn.textContent = item.label;
+        if (item.title) btn.title = item.title;
+        btn.onclick = function () {
+          curT = Math.max(0, Math.min(maxT, item.t));
+          snapCamera(curT);
+          renderFrame(0.016, true);
+        };
+        jumpsEl.appendChild(btn);
+      });
+    }
+
     if (chase3d) chase3d.setData(D, duelMotion);
+    syncTcamButton();
+    buildJumpChips();
     resizeCanvases();
     snapCamera(0);
     renderFrame(0.016, true);
@@ -994,9 +1280,24 @@
     syncFrameHeight();
   }
 
+  function stopRecording() {
+    if (recorder && recorder.state === "recording") {
+      try {
+        recorder.stop();
+      } catch (_e) {
+        // Ignore already-stopped recorder
+      }
+    }
+    if (recBtn) {
+      recBtn.classList.remove("recording");
+      recBtn.textContent = "● Rec";
+    }
+  }
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    stopRecording();
     stopLoop();
     ro.disconnect();
     if (chase3d) chase3d.destroy();
@@ -1053,17 +1354,84 @@
   document.querySelectorAll(".cam").forEach(function (b) {
     b.onclick = function () {
       const nextV = b.dataset.v;
-      if ((nextV === "3d" || nextV === "close") && !chase3d) return;
-      view = nextV === "close" ? "3d" : nextV;
-      if(chase3d && view === "3d")chase3d.setCameraProfile(nextV === "close" ? "close" : "overview");
-      rootEl.dataset.cameraProfile=nextV === "close" ? "close" : "overview";
-      stats.view = nextV === "close" ? "3d-close" : view;
+      const is3dMode = nextV === "3d" || nextV === "close" || nextV === "drone" || nextV === "tcam";
+      if (is3dMode && !chase3d) return;
+      view = is3dMode ? "3d" : nextV;
+      const profile = nextV === "close" ? "close" : nextV === "drone" ? "drone" : nextV === "tcam" ? "tcam" : "overview";
+      if (chase3d && view === "3d") chase3d.setCameraProfile(profile);
+      rootEl.dataset.cameraProfile = profile;
+      stats.view = nextV === "close" ? "3d-close" : nextV === "drone" ? "3d-drone" : nextV === "tcam" ? "3d-tcam" : view;
       document.querySelectorAll(".cam").forEach(function (x) {
         x.classList.toggle("active", x === b);
       });
+      if (tcamCarBtn && D) {
+        tcamCarBtn.style.display = stats.view === "3d-tcam" ? "inline-flex" : "none";
+        tcamCarBtn.textContent = "⇄ " + (tcamTarget === "other" ? D.other.code : D.ref.code);
+      }
       renderFrame(0.016, true);
     };
   });
+
+  if (tcamCarBtn) {
+    tcamCarBtn.onclick = function () {
+      if (!D || !chase3d) return;
+      tcamTarget = tcamTarget === "ref" ? "other" : "ref";
+      if (typeof chase3d.setTcamTarget === "function") chase3d.setTcamTarget(tcamTarget);
+      tcamCarBtn.textContent = "⇄ " + (tcamTarget === "other" ? D.other.code : D.ref.code);
+      renderFrame(0.016, true);
+    };
+  }
+
+  if (recBtn) {
+    if (typeof MediaRecorder === "undefined" || typeof HTMLCanvasElement.prototype.captureStream !== "function") {
+      recBtn.style.display = "none";
+    } else {
+      recBtn.onclick = function () {
+        if (!D) return;
+        if (recorder && recorder.state === "recording") {
+          stopRecording();
+          return;
+        }
+        recCanvas = document.createElement("canvas");
+        recCanvas.width = cv2d.width || 1000;
+        recCanvas.height = cv2d.height || 440;
+        recCtx = recCanvas.getContext("2d");
+        recChunks = [];
+        try {
+          const stream = recCanvas.captureStream(30);
+          const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9")
+            ? "video/webm;codecs=vp9"
+            : MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "";
+          recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+          recorder.ondataavailable = function (ev) {
+            if (ev.data && ev.data.size > 0) recChunks.push(ev.data);
+          };
+          recorder.onstop = function () {
+            if (!recChunks.length) return;
+            const blob = new Blob(recChunks, { type: "video/webm" });
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = "gridpulse-3d-" + (D.ref.code || "ref") + "-vs-" + (D.other.code || "other") + ".webm";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
+          };
+          recorder.start(200);
+          recBtn.classList.add("recording");
+          recBtn.textContent = "■ Stop";
+          if (!playing) {
+            playing = true;
+            playBtn.textContent = "Pause";
+            playBtn.classList.add("active");
+            startLoop();
+          }
+        } catch (_e) {
+          stopRecording();
+        }
+      };
+    }
+  }
 
   ovBtn.onclick = function () {
     overlays = !overlays;
@@ -1074,7 +1442,7 @@
 
   if (!chase3d) {
     document.querySelectorAll(".cam").forEach(function (b) {
-      if (b.dataset.v === "3d" || b.dataset.v === "close") b.disabled = true;
+      if (b.dataset.v === "3d" || b.dataset.v === "close" || b.dataset.v === "drone" || b.dataset.v === "tcam") b.disabled = true;
       b.classList.toggle("active", b.dataset.v === view);
     });
   }
@@ -1085,6 +1453,33 @@
     syncFrameHeight();
   });
   ro.observe(stage);
+
+  window.addEventListener("keydown", function (ev) {
+    if (!D || destroyed) return;
+    const tag = ev.target && ev.target.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+    if (ev.code === "Space") {
+      ev.preventDefault();
+      playBtn.click();
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+      ev.preventDefault();
+      const maxT = D.times[D.times.length - 1] || 1;
+      const step = ev.shiftKey ? 2.0 : 0.5;
+      curT = Math.max(0, Math.min(maxT, curT + (ev.key === "ArrowRight" ? step : -step)));
+      snapCamera(curT);
+      renderFrame(0.016, true);
+    } else if (ev.key === "r" || ev.key === "R") {
+      rstBtn.click();
+    } else if (ev.key === "o" || ev.key === "O") {
+      ovBtn.click();
+    } else if ((ev.key === "c" || ev.key === "C") && tcamCarBtn && stats.view === "3d-tcam") {
+      tcamCarBtn.click();
+    } else if (ev.key >= "1" && ev.key <= "6") {
+      const cams = document.querySelectorAll(".cam");
+      const targetBtn = cams[parseInt(ev.key, 10) - 1];
+      if (targetBtn && !targetBtn.disabled) targetBtn.click();
+    }
+  });
 
   window.addEventListener("pagehide", destroy);
   window.addEventListener("beforeunload", destroy);

@@ -595,6 +595,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
         lx, ly = to_metres(line["x"], line["y"])
         return {
             "code": lap.driver,
+            "team": lap.team,
             "label": label,
             "color": color,
             "tyre": comp[0] if comp in TYRE_RING else "?",
@@ -630,7 +631,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     names = display_names or data.labels
     return {
         "title": data.name,
-        "motion_version": 10,
+        "motion_version": 25,
         "session": data.session_name,
         "lap_m": round(lap_m, 2),
         "times": np.round(times, 3).tolist(),
@@ -656,8 +657,8 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
     html_src = html_src.replace('<script src="./three.min.js"></script>',
                                 f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
                                 f'<script>\n{read_asset("three.min.js")}\n</script>')
-    for name in ("motion.js", "chase3d.js", "player.js"):
-        html_src = html_src.replace(f'<script src="./{name}?v=motion10"></script>',
+    for name in ("GLTFLoader.js", "motion.js", "chase3d.js", "player.js"):
+        html_src = html_src.replace(f'<script src="./{name}?v=motion25"></script>',
                                     f'<script>\n{read_asset(name)}\n</script>')
     return html_src
 

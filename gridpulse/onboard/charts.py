@@ -33,43 +33,46 @@ def _add_energy_overlays(fig: go.Figure, data: OnboardData, *, x_axis: str,
                      aligned_distance(data.ref.telemetry, data.other.telemetry))
     start_col, end_col = f"Start{x_axis}", f"End{x_axis}"
     has_loss = has_coast = False
-    for lap, color, dmap in ((data.ref, data.colors[0], None), (data.other, data.colors[1], other_map)):
+    for lap, dash, dmap in ((data.ref, "solid", None), (data.other, "dot", other_map)):
         zones = energy_zones(lap.telemetry, distance_map=dmap)
         for row in zones["speed_loss"].itertuples():
             fig.add_vrect(
                 x0=getattr(row, start_col), x1=getattr(row, end_col), row=speed_row, col=1,
-                fillcolor=_rgba(color, 0.12), line=dict(color=_rgba(color, 0.45), width=1, dash="dot"),
+                fillcolor="rgba(239, 68, 68, 0.16)",
+                line=dict(color="rgba(239, 68, 68, 0.60)", width=1, dash=dash),
                 layer="below",
             )
             has_loss = True
         for row in zones["coasting"].itertuples():
             fig.add_vrect(
                 x0=getattr(row, start_col), x1=getattr(row, end_col), row=throttle_row, col=1,
-                fillcolor=_rgba(color, 0.14), line_width=0, layer="below",
+                fillcolor="rgba(245, 183, 0, 0.18)",
+                line=dict(color="rgba(245, 183, 0, 0.55)", width=1, dash=dash),
+                layer="below",
             )
             has_coast = True
     if has_loss:
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Speed loss (full throttle)",
-                                 marker=dict(symbol="square", size=10, color="rgba(225,6,0,0.35)")),
+                                 marker=dict(symbol="square", size=10, color="rgba(239,68,68,0.55)")),
                       row=speed_row, col=1)
     if has_coast:
         fig.add_trace(go.Scatter(x=[None], y=[None], mode="markers", name="Lifted, no brake",
-                                 marker=dict(symbol="square", size=10, color="rgba(245,183,0,0.45)")),
+                                 marker=dict(symbol="square", size=10, color="rgba(245,183,0,0.65)")),
                       row=throttle_row, col=1)
 
 
 def _add_sector_lines(fig: go.Figure, marks, *, prefix: str = "") -> None:
     for n, x in enumerate(marks, start=1):
-        fig.add_vline(x=x, line=dict(color=SECTOR_LINE, width=1.2))
-        fig.add_annotation(x=x, y=0.98, yref="y domain", text=f"{prefix}S{n} | S{n + 1}", showarrow=False,
-                           yanchor="top", xanchor="left", xshift=4, font=dict(size=9, color=MUTED))
+        fig.add_vline(x=x, line=dict(color=SECTOR_LINE, width=1.2, dash="dash"))
+        fig.add_annotation(x=x, y=1.02, yref="y domain", text=f"{prefix}S{n} | S{n + 1}", showarrow=False,
+                           yanchor="bottom", xanchor="left", xshift=4, font=dict(size=9, color=MUTED))
 
 
 def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) -> go.Figure:
     """Controls by each lap's elapsed time; gaps are never connected or spatially aligned."""
-    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.04,
-                        row_heights=[0.36, 0.22, 0.22, 0.20])
-    titles = {"Speed": "km/h", "Throttle": "Throttle %", "Brake": "Brake %", "nGear": "Gear"}
+    fig = make_subplots(rows=4, cols=1, shared_xaxes=True, vertical_spacing=0.045,
+                        row_heights=[0.38, 0.22, 0.20, 0.20])
+    titles = {"Speed": "Speed (km/h)", "Throttle": "Throttle (%)", "Brake": "Brake (%)", "nGear": "Gear"}
     formats = {"Speed": "%{y:.0f} km/h", "Throttle": "%{y:.0f}%", "Brake": "%{y:.0f}%", "nGear": "gear %{y:.0f}"}
     for lap, label, color, dash in zip((data.ref, data.other), data.labels, data.colors, data.dashes):
         tel = lap.telemetry.drop_duplicates("Time", keep="last").sort_values("Time")
@@ -103,8 +106,8 @@ def raw_telemetry_figure(data: OnboardData, *, energy_overlays: bool = False) ->
     fig.update_yaxes(range=[-5, 105], row=3, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=4, col=1)
     fig.update_xaxes(title_text="Elapsed lap time (s) · no position alignment", row=4, col=1)
-    fig.update_layout(height=680, hovermode="x unified", margin=dict(l=10, r=10, t=35, b=10),
-                      legend=dict(orientation="h"))
+    fig.update_layout(height=680, hovermode="x unified", margin=dict(l=10, r=10, t=54, b=10),
+                      legend=dict(orientation="h", yanchor="bottom", y=1.04, x=0))
     plotstyle.apply(fig)
     return fig
 
@@ -146,6 +149,7 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
         row=1, col=1,
     )
     span = max(0.05, float(delta.abs().max()) * 1.15)
+    fig.add_hline(y=0, row=1, col=1, line=dict(color="rgba(148,163,184,0.45)", width=1, dash="dot"))
     fig.update_yaxes(range=[-span, span], row=1, col=1)
     for text, y, color, anchor in ((f"▲ {ref} ahead", 1, ref_color, "top"),
                                    (f"▼ {other} ahead", 0, other_color, "bottom")):
@@ -175,7 +179,7 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
 
     for _, c in data.corners.iterrows():
         fig.add_vline(x=c["Distance"], line=dict(color=CORNER_LINE, width=1, dash="dot"))
-        fig.add_annotation(x=c["Distance"], y=1, yref="y2 domain", text=f"{int(c['Number'])}{c.get('Letter') or ''}",
+        fig.add_annotation(x=c["Distance"], y=1.01, yref="y2 domain", text=f"{int(c['Number'])}{c.get('Letter') or ''}",
                            showarrow=False, yanchor="bottom", font=dict(size=9, color=MUTED))
     _add_sector_lines(fig, sector_marks)
 
@@ -186,8 +190,8 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
     fig.update_yaxes(range=[-5, 105], row=4, col=1)
     fig.update_yaxes(dtick=1, tickformat="d", row=5, col=1)
     fig.update_xaxes(title_text="Distance (m)", row=5, col=1)
-    fig.update_layout(height=800, margin=dict(l=10, r=10, t=36, b=10), hovermode="x unified",
-                      legend=dict(orientation="h", yanchor="bottom", y=1.01, x=1, xanchor="right"))
+    fig.update_layout(height=780, margin=dict(l=10, r=10, t=54, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.04, x=0))
     plotstyle.apply(fig)
     if x_range:
         fig.update_xaxes(range=list(x_range))
@@ -271,23 +275,29 @@ def corner_gains(corners: pd.DataFrame, ref: str, other: str, *,
     labels = "T" + c["Corner"].astype(str)
     colors = [ref_color if g >= 0 else other_color for g in c["Gain"]]
     patterns = ["/" if distinguish and g < 0 else "" for g in c["Gain"]]
+    has_brake = {"RefBrakeM", "OtherBrakeM"} <= set(c.columns)
+    cdata = (c[["RefMinSpeed", "OtherMinSpeed", "RefBrakeM", "OtherBrakeM"]].fillna("—")
+             if has_brake else c[["RefMinSpeed", "OtherMinSpeed"]])
+    htpl = (f"<b>%{{y}}</b><br>{ref} %{{customdata[0]}} km/h · {other} %{{customdata[1]}} km/h"
+            + ("<br>Brake: %{customdata[2]} m vs %{customdata[3]} m" if has_brake else "")
+            + "<br>%{x:+.3f} s<extra></extra>")
     fig = go.Figure(
         go.Bar(
-            x=c["Gain"], y=labels, orientation="h", marker=dict(color=colors, pattern_shape=patterns), width=0.62,
-            customdata=c[["RefMinSpeed", "OtherMinSpeed"]],
-            hovertemplate=(f"<b>%{{y}}</b><br>{ref} %{{customdata[0]}} km/h · {other} %{{customdata[1]}} km/h"
-                           "<br>%{x:+.3f} s<extra></extra>"),
+            x=c["Gain"], y=labels, orientation="h", marker=dict(color=colors, pattern_shape=patterns), width=0.64,
+            text=[f"{g:+.3f}" for g in c["Gain"]], textposition="outside", textfont=dict(size=10),
+            cliponaxis=False, customdata=cdata,
+            hovertemplate=htpl,
             showlegend=False,
         )
     )
-    lim = max(0.05, float(c["Gain"].abs().max()) * 1.2) if len(c) else 0.1
+    lim = max(0.05, float(c["Gain"].abs().max()) * 1.28) if len(c) else 0.1
     fig.add_vline(x=0, line=dict(color="rgba(128,128,128,0.5)", width=1))
     ref_short, other_short = _short_label(ref), _short_label(other)
     for text, x, color, anchor in ((f"{ref_short} →", lim, ref_color, "right"),
                                    (f"← {other_short}", -lim, other_color, "left")):
-        fig.add_annotation(x=x, y=1.01, yref="paper", text=text, showarrow=False, xanchor=anchor, yanchor="bottom",
+        fig.add_annotation(x=x, y=1.02, yref="paper", text=text, showarrow=False, xanchor=anchor, yanchor="bottom",
                            font=dict(size=10, color=color))
-    fig.update_layout(height=max(320, 22 * len(c) + 90), margin=dict(l=10, r=10, t=36, b=10), bargap=0.25)
+    fig.update_layout(height=max(320, 22 * len(c) + 90), margin=dict(l=10, r=16, t=42, b=10), bargap=0.25)
     plotstyle.apply(fig)
     fig.update_xaxes(range=[-lim, lim], title="Time gained through the corner (s)")
     fig.update_yaxes(showgrid=False)

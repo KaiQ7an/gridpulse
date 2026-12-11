@@ -105,9 +105,9 @@
       clean.push(points[i]); arc.push(arc[arc.length - 1] + ds); gpsTimes.push(times[i]);
     }
     if (clean.length < 2) throw new Error("No usable driver line");
-    // Reparameterize the spline by its geometric arc length at quarter-metre resolution.
+    // Reparameterize the spline by its geometric arc length at 0.1m resolution.
     // This prevents curved spline intervals from speeding up even at constant measured speed.
-    const dense = createPath(clean, arc).subdivide(0.25);
+    const dense = createPath(clean, arc).subdivide(0.1);
     const actualArc = [0];
     for (let i = 1; i < dense.track.length; i++) {
       const a = dense.track[i - 1], b = dense.track[i];
@@ -159,7 +159,7 @@
   }
 
   function createRoadSurface(path, dense, lines) {
-    const step = 0.25, padding = path.closed ? 0 : 32, frames = [];
+    const step = 0.1, padding = path.closed ? 0 : 32, frames = [];
     const start = dense.distances[0] - padding, end = dense.distances[dense.distances.length - 1] + padding;
     const count = Math.ceil((end - start) / step);
     for (let i = 0; i <= count; i++) {
@@ -168,7 +168,7 @@
       frames.push({ x: p.x, y: p.y, z: p.z, s: s, fx: Math.cos(p.ang), fz: Math.sin(p.ang),
         rx: p.nx, rz: p.nz, left: 5, right: 5 });
     }
-    const coarse = frames.filter((_, i) => i % 32 === 0);
+    const coarse = frames.filter((_, i) => i % 80 === 0);
     if (coarse[coarse.length - 1] !== frames[frames.length - 1]) coarse.push(frames[frames.length - 1]);
     function wrapStation(s) {
       return path.closed && (s < start || s > end) ? start + ((s - start) % (end - start) + end - start) % (end - start) : s;
@@ -208,7 +208,7 @@
     }
     function smoothEnvelope(key) {
       const values = frames.map(f => f[key]), expanded = new Float64Array(frames.length);
-      const queue = [], radius = 120;
+      const queue = [], radius = 300;
       let head = 0, next = 0;
       for (let i = 0; i < frames.length; i++) {
         while (next < frames.length && next <= i + radius) {
@@ -221,14 +221,14 @@
       const sums = new Float64Array(frames.length + 1);
       for (let i = 0; i < frames.length; i++) sums[i + 1] = sums[i] + expanded[i];
       for (let i = 0; i < frames.length; i++) {
-        const lo = Math.max(0, i - 48), hi = Math.min(frames.length, i + 49);
+        const lo = Math.max(0, i - 120), hi = Math.min(frames.length, i + 121);
         frames[i][key] = (sums[hi] - sums[lo]) / (hi - lo);
       }
     }
     smoothEnvelope('left'); smoothEnvelope('right');
     if (path.closed) {
       // Same width and height at both copies of the finish cross-section.
-      const width = Math.max(...frames.slice(0, 120).concat(frames.slice(-120)).map(f => Math.max(f.left, f.right)));
+      const width = Math.max(...frames.slice(0, 300).concat(frames.slice(-300)).map(f => Math.max(f.left, f.right)));
       for (let i = 0; i < frames.length; i++) {
         const distance = Math.min(frames[i].s - start, end - frames[i].s);
         if (distance < 30) {
@@ -334,7 +334,7 @@
     const path = createPath(data.world_track, data.track_s);
     const trajectories = [data.ref, data.other].map(car => createTrajectory(car.trajectory.points,
       car.trajectory.times, car.trajectory.motion, car.trajectory.continue_after_finish));
-    const road = createRoadSurface(path, path.subdivide(0.25), trajectories.map(t => t.line));
+    const road = createRoadSurface(path, path.subdivide(0.1), trajectories.map(t => t.line));
     const caches = [new Map(), new Map()];
     function pose(isReference, time) {
       const index = isReference ? 0 : 1, cache = caches[index];
@@ -379,25 +379,61 @@
 
   function createCameraRig(path, profile) {
     const close = profile === "close";
-    const backOffset = close ? 12 : 18, sideOffset = close ? 3.2 : 10;
-    const height = close ? 2.8 : 20.5, lookOffset = close ? 0 : -1, lookHeight = close ? 0.8 : 0.65;
+    const drone = profile === "drone";
+    const baseBack = close ? 12 : drone ? 11.5 : 18, baseSide = close ? 3.2 : drone ? 4.5 : 10;
+    const baseHeight = close ? 2.8 : drone ? 4.6 : 20.5, baseLook = close ? 0 : drone ? 3.0 : -1;
+    const lookHeight = close ? 0.8 : drone ? 0.85 : 0.65;
     const position = [0, 0, 0], velocity = [0, 0, 0];
     let heading = 0, yawVelocity = 0, framing = 1, framingVelocity = 0, initialized = false;
+    let droneTime = 0, dBack = baseBack, dBackV = 0, dSide = baseSide, dSideV = 0;
+    let dHeight = baseHeight, dHeightV = 0, dLook = baseLook, dLookV = 0;
     return {
       update: function (s, dt, snap, subjects) {
         const p = path.sample(s), back = path.sample(s - 12, true), front = path.sample(s + 20, true);
         const targetHeading = Math.atan2(front.z - back.z, front.x - back.x);
         const target = subjects ? subjects.anchor : [p.x, p.y, p.z];
-        const halfFov = (subjects && subjects.fov || 42) * Math.PI / 360;
+        const halfFov = (subjects && subjects.fov || (drone ? 48 : 42)) * Math.PI / 360;
         const aspect = subjects && subjects.aspect || 16 / 9;
         const halfAngle = Math.min(halfFov, Math.atan(Math.tan(halfFov) * aspect));
+
+        let backOffset = baseBack, sideOffset = baseSide, height = baseHeight, lookOffset = baseLook;
+        if (drone) {
+          const behind = path.sample(s - 25, true), ahead = path.sample(s + 45, true);
+          const angIn = Math.atan2(p.z - behind.z, p.x - behind.x);
+          const angOut = Math.atan2(ahead.z - p.z, ahead.x - p.x);
+          const turn = Math.abs(Math.atan2(Math.sin(angOut - angIn), Math.cos(angOut - angIn)));
+          const corner = Math.min(1, turn / 0.75);
+          if (!initialized || snap) {
+            droneTime = s / 65;
+          } else {
+            droneTime += Math.max(0, Math.min(0.1, dt));
+          }
+          const sweep = Math.sin(droneTime * 0.42);
+          const breathe = 0.5 - 0.5 * Math.cos(droneTime * 0.58);
+          const tBack = 8.5 + 4.5 * breathe + 4.0 * corner;
+          const tSide = sweep * (4.8 + 2.5 * corner) + 2.0 * Math.cos(droneTime * 0.25);
+          const tHeight = 3.0 + 2.8 * breathe + 3.6 * corner;
+          const tLook = 2.5 + 3.5 * corner;
+          if (!initialized || snap) {
+            dBack = tBack; dBackV = 0; dSide = tSide; dSideV = 0;
+            dHeight = tHeight; dHeightV = 0; dLook = tLook; dLookV = 0;
+          } else {
+            const stepDt = Math.max(0, Math.min(0.1, dt));
+            const bRes = damp(dBack, dBackV, tBack, 3.8, stepDt); dBack = bRes[0]; dBackV = bRes[1];
+            const sRes = damp(dSide, dSideV, tSide, 3.2, stepDt); dSide = sRes[0]; dSideV = sRes[1];
+            const hRes = damp(dHeight, dHeightV, tHeight, 3.5, stepDt); dHeight = hRes[0]; dHeightV = hRes[1];
+            const lRes = damp(dLook, dLookV, tLook, 3.8, stepDt); dLook = lRes[0]; dLookV = lRes[1];
+          }
+          backOffset = dBack; sideOffset = dSide; height = dHeight; lookOffset = dLook;
+        }
+
         // Close chase dollies horizontally: zoom must not turn it into another aerial camera.
         // The horizontal distance is a conservative lower bound on the perspective fit.
         const distance = close ? Math.hypot(backOffset, sideOffset)
           : Math.hypot(backOffset + lookOffset, sideOffset, height - lookHeight);
         const coneRadius = distance * Math.sin(halfAngle) - (close ? lookHeight : 0);
         const fit = radius => Math.max(1, radius / Math.max(.1,coneRadius));
-        const targetFraming = subjects ? fit(subjects.span / 2 + (close ? 4 : 12)) : 1;
+        const targetFraming = subjects ? fit(subjects.span / 2 + (close ? 4 : drone ? 7 : 12)) : 1;
         if (!initialized || snap) {
           for (let i = 0; i < 3; i++) { position[i] = target[i]; velocity[i] = 0; }
           heading = targetHeading; yawVelocity = 0;
@@ -405,13 +441,13 @@
         } else {
           dt = Math.max(0, Math.min(0.1, dt));
           for (let i = 0; i < 3; i++) {
-            const v = damp(position[i], velocity[i], target[i], i === 1 ? 8 : 32, dt);
+            const v = damp(position[i], velocity[i], target[i], i === 1 ? 8 : (drone ? 24 : 32), dt);
             position[i] = v[0]; velocity[i] = v[1];
           }
           const delta = Math.atan2(Math.sin(targetHeading - heading), Math.cos(targetHeading - heading));
-          const yaw = damp(heading, yawVelocity, heading + delta, 7, dt);
+          const yaw = damp(heading, yawVelocity, heading + delta, drone ? 5.2 : 7, dt);
           heading = yaw[0]; yawVelocity = yaw[1];
-          const zoom = damp(framing, framingVelocity, targetFraming, 4, dt);
+          const zoom = damp(framing, framingVelocity, targetFraming, drone ? 3.5 : 4, dt);
           framing = zoom[0]; framingVelocity = zoom[1];
         }
         if (subjects) {
@@ -419,7 +455,7 @@
           framing = Math.max(framing, fit(subjects.span / 2 + (close ? 4 : 5) + lag));
         }
         const fx = Math.cos(heading), fz = Math.sin(heading), rx = -fz, rz = fx;
-        // Overview keeps its fixed oblique attitude. Close chase stays at car height as gaps grow.
+        // Overview and Drone scale altitude with framing; Close chase stays at car height as gaps grow.
         const verticalScale = close ? 1 : framing;
         return { eye: [position[0] + (-fx * backOffset + rx * sideOffset) * framing, position[1] + height * verticalScale,
                       position[2] + (-fz * backOffset + rz * sideOffset) * framing],
@@ -430,7 +466,7 @@
   }
 
   function createTerrainGrid(frames, spacing) {
-    const step = spacing || 8, padding = 120, coarse = frames.filter((_,i)=>i%32===0);
+    const step = spacing || 8, padding = 120, coarse = frames.filter((_,i)=>i%80===0);
     const x0 = Math.floor((Math.min(...frames.map(f=>f.x))-padding)/step)*step;
     const z0 = Math.floor((Math.min(...frames.map(f=>f.z))-padding)/step)*step;
     const nx = Math.ceil((Math.max(...frames.map(f=>f.x))+padding-x0)/step)+1;
@@ -451,9 +487,9 @@
     }
     // Lower the shared vertices under the entire paved corridor. Adjacent cells share indices,
     // so there are no overlapping lateral ribbons or disconnected triangular grass wedges.
-    for(const f of frames) for(const lat of [-f.left-6,-f.left,-f.left/2,0,f.right/2,f.right,f.right+6]) {
+    for(const f of frames) for(const lat of [-f.left-8,-f.left-4,-f.left,-f.left/2,0,f.right/2,f.right,f.right+4,f.right+8]) {
       const q=cell(f.x+f.rx*lat,f.z+f.rz*lat),a=q.z*nx+q.x;
-      for(const j of [a,a+1,a+nx,a+nx+1]) positions[j*3+1]=Math.min(positions[j*3+1],f.y-.16);
+      for(const j of [a,a+1,a+nx,a+nx+1]) positions[j*3+1]=Math.min(positions[j*3+1],f.y-.32);
     }
     let k=0;
     for(let iz=0;iz<nz-1;iz++)for(let ix=0;ix<nx-1;ix++){
@@ -474,7 +510,17 @@
     return (delta < 0 ? "-" : "+") + Math.abs(delta).toFixed(digits);
   }
 
+  function classify2026Mode(opts) {
+    if (!opts || opts.hasThrottle === false) return { available: false, sm: false, ot: false, tag: "" };
+    const sm = opts.throttle >= 96 && (opts.brake || 0) < 10 && opts.speed >= 235 && Math.abs(opts.turnRate || 0) < 0.045;
+    const ot = sm && !!opts.isRaceLike && opts.gapBehind > 0 && opts.gapBehind <= 1.0;
+    const parts = [];
+    if (sm) parts.push("SM");
+    if (ot) parts.push("OT");
+    return { available: true, sm: sm, ot: ot, tag: parts.join(" · ") };
+  }
+
   global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta,
-    createTrajectory: createTrajectory, createCameraRig: createCameraRig,
+    createTrajectory: createTrajectory, createCameraRig: createCameraRig, classify2026Mode: classify2026Mode,
     createRoadSurface: createRoadSurface, placeOnRoad: placeOnRoad, createDuelMotion: createDuelMotion, createTerrainGrid: createTerrainGrid };
 })(window);

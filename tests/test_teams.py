@@ -121,3 +121,29 @@ def test_team_results_chart_uses_distinct_colors_and_breaks_across_dnfs():
     assert len(line_traces) == 2
     assert line_traces[0].line.color != line_traces[1].line.color
     assert line_traces[0].y[1] is None  # retirement in R2 breaks the line instead of bridging across it
+
+
+def test_team_points_by_round_chart_stacks_gp_and_sprint_points():
+    from gridpulse.pitwall import charts
+
+    s = season_with([row(1, "ANT", "Mercedes", 1), row(1, "ANT", "Mercedes", 2, kind="S"),
+                     row(1, "RUS", "Mercedes", 3), row(2, "ANT", "Mercedes", 4),
+                     row(2, "RUS", "Mercedes", 2)], rounds=2)
+    fig = charts.team_points_by_round_chart(s.results, s.rounds, ["ANT", "RUS"], "#00D7B6")
+    assert fig.layout.barmode == "stack"
+    assert len(fig.data) == 2
+    assert list(fig.data[0].y) == [32.0, 12.0]
+    assert list(fig.data[1].y) == [15.0, 18.0]
+
+
+def test_teammate_companion_colors_stay_in_team_family_and_avoid_rival_orange():
+    from gridpulse.pitwall import charts
+
+    merc_alt = charts._teammate_color("#00D7B6", "Mercedes")
+    rb_alt = charts._teammate_color("#4781D7", "Red Bull Racing")
+    fer_alt = charts._teammate_color("#ED1131", "Ferrari")
+    generic_alt = charts._teammate_color("#00D7B6")
+    assert merc_alt != "#00D7B6" and merc_alt != "#F97316"
+    assert rb_alt != "#4781D7" and rb_alt != "#F97316"
+    assert fer_alt != "#ED1131" and fer_alt != "#2563EB"
+    assert generic_alt != "#00D7B6" and generic_alt != "#F97316"

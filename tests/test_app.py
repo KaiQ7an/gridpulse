@@ -113,6 +113,11 @@ def test_teams_page():
     assert not at.exception
     text = page_text(at)
     assert "McLaren" in text and "Lando Norris" in text and "Against their teammate" in text
+    assert "Pts / weekend" in text
+    at.segmented_control(key="team_results_mode").set_value("Points per round").run()
+    assert not at.exception and any(c.key == "chart_team_points" for c in at.get("plotly_chart"))
+    at.segmented_control(key="team_results_mode").set_value("Cumulative vs rivals").run()
+    assert not at.exception and any(c.key == "chart_team_cumulative" for c in at.get("plotly_chart"))
 
 
 def render_page(module: str, **link) -> AppTest:
@@ -136,6 +141,9 @@ def test_drivers_page():
     assert not at.exception
     text = page_text(at)
     assert "Max Verstappen" in text and "Best comeback" in text and "Abu Dhabi" in text
+    assert "Pts / race" in text
+    at.segmented_control(key="driver_results_mode").set_value("Points per round").run()
+    assert not at.exception and any(c.key == "chart_driver_pts_round" for c in at.get("plotly_chart"))
 
 
 def test_circuits_page():

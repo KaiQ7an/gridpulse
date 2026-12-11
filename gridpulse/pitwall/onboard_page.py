@@ -14,10 +14,11 @@ from gridpulse.onboard.data import (
     load_weekend,
     teammate_of,
 )
+from gridpulse.onboard.energy import driving_phases
 from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall import charts, driver_picker, duel_view, energy_view, event_names, explain, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import integer, select_season
+from gridpulse.pitwall.navigation import integer, replay_params, select_season, url
 from gridpulse.pitwall.timing import format_lap_time
 from gridpulse.session import TimingUnavailable
 
@@ -38,7 +39,7 @@ def cached_compare(_weekend, key: tuple, ref: str, other: str, ref_lap: int | No
     return _weekend.compare(ref, other, ref_lap, other_lap)
 
 
-def pick_drivers(drivers: pd.DataFrame, allow_same: bool = False) -> tuple[str, str]:
+def pick_drivers(drivers: pd.DataFrame, allow_same: bool = False, *, container=None) -> tuple[str, str]:
     """First driver defaults to the fastest; the second follows them to their teammate."""
     ss = st.session_state
     names = drivers["Driver"].tolist()
@@ -49,14 +50,15 @@ def pick_drivers(drivers: pd.DataFrame, allow_same: bool = False) -> tuple[str, 
     teams = dict(zip(drivers.Driver, drivers.Team))
     if ss.get("ob_a") not in names:
         ss.ob_a = names[0]
-    a = st.sidebar.selectbox("Driver", names, key="ob_a", format_func=full_names.get)
+    c1, c2 = (container or st).columns(2)
+    a = c1.selectbox("Driver", names, key="ob_a", format_func=full_names.get)
     driver_picker.decorate("Driver", names, teams, key="ob_a", selected=a)
     if ss.get("ob_prev_a") != a or ss.get("ob_b") not in names or (not allow_same and ss.get("ob_b") == a):
         mate = teammate_of(drivers, a)
         ss.ob_b = mate if mate in names else next(n for n in names if n != a)
         ss.ob_prev_a = a
     others = [n for n in names if allow_same or n != a]
-    b = st.sidebar.selectbox("Compared with", others, key="ob_b", format_func=full_names.get)
+    b = c2.selectbox("Compared with", others, key="ob_b", format_func=full_names.get)
     driver_picker.decorate("Compared with", others, teams, key="ob_b", selected=b)
     return a, b
 
@@ -93,6 +95,17 @@ def pick_laps(weekend, a: str, b: str, scope: tuple, requested: dict) -> tuple[i
 
 def _choose_laps() -> None:
     st.session_state.ob_mode = "Choose laps"
+
+
+def _swap_drivers() -> None:
+    ss = st.session_state
+    a, b = ss.get("ob_a"), ss.get("ob_b")
+    if a and b and a != b:
+        ss.ob_a, ss.ob_b = b, a
+        ss.ob_prev_a = b
+        ss.ob_ref_lap, ss.ob_other_lap = ss.get("ob_other_lap"), ss.get("ob_ref_lap")
+        if ss.get("ob_lap_scope") and len(ss.ob_lap_scope) >= 2:
+            ss.ob_lap_scope = (*ss.ob_lap_scope[:-2], b, a)
 
 
 def telemetry_export(data: OnboardData) -> str:
@@ -137,18 +150,60 @@ def comparison_overview(data: OnboardData, names: tuple[str, str]) -> None:
         ui.strip(stats)
 
 
-def comparison_actions(data: OnboardData, year: int, round_number: int, kind: str) -> None:
+def comparison_actions(data: OnboardData, year: int, round_number: int, kind: str) -> bool:
+    show_energy = False
     with st.container(horizontal=True, vertical_alignment="center"):
-        st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps,
-                  icon=":material/swap_horiz:")
+        st.button("Swap drivers", key="ob_swap", on_click=_swap_drivers,
+                  disabled=data.ref.driver == data.other.driver,
+                  icon=":material/compare_arrows:")
+        if st.session_state.get("ob_mode") != "Choose laps":
+            st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps,
+                      icon=":material/swap_horiz:")
+        if kind in ("Q", "SQ"):
+            st.link_button("Qualifying board", url("qualifying", year=year, round=round_number,
+                                                   session=kind, drivers=f"{data.ref.driver},{data.other.driver}"),
+                           icon=":material/format_list_numbered:")
+        elif kind in ("R", "S"):
+            st.link_button("Race replay", url("replay", **replay_params(year, round_number, kind,
+                                                                        focus=[data.ref.driver, data.other.driver])),
+                           icon=":material/flag:")
         st.download_button("Download raw telemetry", telemetry_export(data), mime="text/csv",
                            file_name=f"gridpulse-{year}-r{round_number}-{kind}-"
                                      f"{data.ref.driver}-L{data.ref.lap_number}-"
                                      f"{data.other.driver}-L{data.other.lap_number}.csv",
-                           icon=":material/download:", on_click="ignore", key="ob_export")
-    st.caption("CSV: original samples on each lap's elapsed clock; blanks mean unavailable. "
-               "Speed in km/h, distance in m, elapsed time in s; brake is on/off. "
-               "Gear transitions step between observed discrete samples.")
+                           icon=":material/download:", on_click="ignore", key="ob_export",
+                           help="CSV: original samples on each lap's elapsed clock; blanks mean unavailable. "
+                                "Speed in km/h, distance in m, elapsed time in s; brake is on/off; gear is discrete.")
+        if year == 2026:
+            show_energy = st.toggle("2026 coasting & speed-loss zones", value=True, key="ob_energy_overlay")
+    return show_energy
+
+
+def _driving_profile_strip(data: OnboardData, names: tuple[str, str]) -> None:
+    """Compact measured telemetry engineering strip: peak speed, full throttle, braking, lift & coast."""
+    r_p, o_p = driving_phases(data.ref.telemetry), driving_phases(data.other.telemetry)
+    r_obs, o_obs = float(r_p["Seconds"].sum()), float(o_p["Seconds"].sum())
+    r_spd = pd.to_numeric(data.ref.telemetry.get("Speed", pd.Series(dtype=float)), errors="coerce").max()
+    o_spd = pd.to_numeric(data.other.telemetry.get("Speed", pd.Series(dtype=float)), errors="coerce").max()
+    items = []
+    if pd.notna(r_spd) and pd.notna(o_spd):
+        diff = float(r_spd - o_spd)
+        who = names[0] if diff > 0 else names[1]
+        detail = "Level peak speed" if abs(diff) < 0.5 else f"{who} +{abs(diff):.0f} km/h"
+        items.append(ui.stat("Peak speed", f"{r_spd:.0f} vs {o_spd:.0f} km/h", small=detail))
+    if r_obs > 0 and o_obs > 0:
+        r_sec = r_p.groupby("Phase")["Seconds"].sum()
+        o_sec = o_p.groupby("Phase")["Seconds"].sum()
+        for phase, title in (("Full throttle", "Full throttle"), ("Braking", "Braking"), ("Lifted, no brake", "Lift & coast")):
+            rv, ov = float(r_sec.get(phase, 0.0)), float(o_sec.get(phase, 0.0))
+            rp, op = 100.0 * rv / r_obs, 100.0 * ov / o_obs
+            d_s = rv - ov
+            who = names[0] if d_s > 0 else names[1]
+            sub = "Level" if abs(d_s) < 0.05 else f"{who} +{abs(d_s):.2f} s ({rv:.1f}s vs {ov:.1f}s)"
+            items.append(ui.stat(title, f"{rp:.0f}% vs {op:.0f}%", small=sub))
+    if items:
+        with st.container(key="ob-profile"):
+            ui.strip(items)
 
 
 def _sector_summary(data: OnboardData, a: str, b: str, *, corners: pd.DataFrame | None = None,
@@ -160,17 +215,19 @@ def _sector_summary(data: OnboardData, a: str, b: str, *, corners: pd.DataFrame 
     ]
     if pd.notna(gap):
         ui.insight(summarise(a, b, gap, sector_gaps, corners if corners is not None else pd.DataFrame()))
-    sector_stats = [
-        ui.stat(f"Sector {n + 1}",
-                f"{a if data.ref.sectors[n] <= data.other.sectors[n] else b}",
-                small=f"by {abs((data.other.sectors[n] - data.ref.sectors[n]).total_seconds()):.3f}")
-        for n in range(3)
-        if pd.notna(data.ref.sectors[n]) and pd.notna(data.other.sectors[n])
-    ]
+    sector_stats = []
+    for n in range(3):
+        r_sec, o_sec = data.ref.sectors[n], data.other.sectors[n]
+        if pd.notna(r_sec) and pd.notna(o_sec):
+            r_val, o_val = r_sec.total_seconds(), o_sec.total_seconds()
+            winner = a if r_val <= o_val else b
+            detail = f"by {abs(o_val - r_val):.3f} s ({r_val:.3f} vs {o_val:.3f})"
+            sector_stats.append(ui.stat(f"Sector {n + 1}", "", value_html=f"{html.escape(winner)}<small>{detail}</small>"))
     if mini_wins is not None:
         sector_stats.append(ui.stat("Mini-sectors", f"{a} {mini_wins[0]} · {b} {mini_wins[1]}"))
     if sector_stats:
-        ui.strip(sector_stats)
+        with st.container(key="ob-sectors"):
+            ui.strip(sector_stats)
 
 
 def render() -> None:
@@ -209,7 +266,18 @@ def render() -> None:
         ss.ob_session = params["session"]
     elif "ob_session" not in ss and ss.get("selected_race", (None, None))[:2] == (year, round_number):
         ss.ob_session = ss.selected_race[2]
-    kind = st.sidebar.selectbox("Session", list(SESSION_NAMES), format_func=SESSION_NAMES.get, key="ob_session")
+    ss.setdefault("ob_session", "R")
+    ss.setdefault("ob_mode", "Fastest laps")
+    if ss["ob_mode"] not in ("Fastest laps", "Choose laps"):
+        ss.ob_mode = "Fastest laps"
+
+    controls_box = st.container(border=True, key="card-ob-controls")
+    with controls_box:
+        top_l, top_r = st.columns([2, 2])
+        kind = top_l.selectbox("Session", list(SESSION_NAMES), format_func=SESSION_NAMES.get, key="ob_session")
+        mode = top_r.segmented_control("Comparison", ["Fastest laps", "Choose laps"],
+                                       key="ob_mode", required=True)
+    ss.selected_race = (year, round_number, kind)
     if incoming:
         requested = [d.strip().upper() for d in params.get("drivers", "").split(",") if d.strip()][:2]
         ss.ob_requested_drivers = ((year, round_number, kind), requested)
@@ -241,18 +309,14 @@ def render() -> None:
             if len(requested) > 1:
                 ss.ob_b = requested[1]
     if invalid_drivers:
-        st.sidebar.caption(f"Driver code not in this session: {', '.join(invalid_drivers)}.")
-    ss.setdefault("ob_mode", "Fastest laps")
-    if ss["ob_mode"] not in ("Fastest laps", "Choose laps"):
-        ss.ob_mode = "Fastest laps"
-    mode = st.sidebar.segmented_control("Comparison", ["Fastest laps", "Choose laps"],
-                                        key="ob_mode", required=True)
-    a, b = pick_drivers(drivers, allow_same=mode == "Choose laps")
-    request_key, lap_request = ss.pop("ob_requested_laps", (None, {}))
-    lap_a = lap_b = None
-    if mode == "Choose laps":
-        lap_a, lap_b = pick_laps(weekend, a, b, (year, round_number, kind),
-                                lap_request if request_key == (year, round_number, kind) else {})
+        st.caption(f"Driver code not in this session: {', '.join(invalid_drivers)}.")
+    with controls_box:
+        a, b = pick_drivers(drivers, allow_same=mode == "Choose laps", container=controls_box)
+        request_key, lap_request = ss.pop("ob_requested_laps", (None, {}))
+        lap_a = lap_b = None
+        if mode == "Choose laps":
+            lap_a, lap_b = pick_laps(weekend, a, b, (year, round_number, kind),
+                                     lap_request if request_key == (year, round_number, kind) else {})
     current = {"year": str(year), "round": str(round_number), "session": kind, "drivers": f"{a},{b}"}
     if mode == "Choose laps":
         current["mode"] = "laps"
@@ -297,28 +361,35 @@ def render() -> None:
         f'<span style="color:{other_color}">{html.escape(b)}</span>',
     )
     comparison_overview(data, (a, b))
-    comparison_actions(data, year, round_number, kind)
-
-    show_energy = False
-    if year == 2026:
-        show_energy = st.toggle("Highlight 2026 coasting & full-throttle speed-loss zones",
-                                value=True, key="ob_energy_overlay")
+    _driving_profile_strip(data, (a, b))
     issues = [f"{label}: {issue}" for label, lap in zip((a, b), (data.ref, data.other))
               for issue in comparison_issues(lap.telemetry)]
     if issues:
         _sector_summary(data, a, b)
+        show_energy = comparison_actions(data, year, round_number, kind)
         st.warning("Telemetry has gaps or uncertain positions. Showing official sectors and available controls "
                    "by elapsed lap time; GPS delta, mini-sector winners and corner-point comparisons are unavailable.")
-        with st.expander("Data quality details"):
-            for issue in issues:
-                st.caption(issue)
-        st.plotly_chart(charts.readable(raw_telemetry_figure(data, energy_overlays=show_energy), display_names),
-                        width="stretch", key="ob_tel_raw")
-        with st.container(border=True, key="card-ob-duel"):
+        tab_labels = ["Telemetry · elapsed time"]
+        if year == 2026:
+            tab_labels.append("2026 Energy & Driving Phases")
+        tab_labels.append("3D Ghost-Car Replay")
+        tabs = st.tabs(tab_labels)
+        with tabs[0], st.container(border=True, key="card-telemetry"):
+            ui.label("Telemetry · elapsed lap time")
+            ui.note("Plotted against each lap's own elapsed clock; sampling gaps over 1 s stay broken.")
+            st.plotly_chart(charts.readable(raw_telemetry_figure(data, energy_overlays=show_energy), display_names),
+                            width="stretch", key="ob_tel_raw", config={"displayModeBar": False})
+            with st.expander("Data quality details"):
+                for issue in issues:
+                    st.caption(issue)
+        idx = 1
+        if year == 2026:
+            with tabs[idx]:
+                energy_view.render(data, (a, b), expanded=True)
+            idx += 1
+        with tabs[idx], st.container(border=True, key="card-ob-duel"):
             ui.label("Virtual track duel · Ghost-car replay")
             duel_view.render(data, (a, b), key_prefix="ob_duel")
-        if year == 2026:
-            energy_view.render(data, (a, b))
         return
 
     aligned = align(data.ref.telemetry, data.other.telemetry)
@@ -326,6 +397,7 @@ def render() -> None:
     corners = corner_speeds(data.ref.telemetry, data.other.telemetry, data.corners)
     won = int((sectors["Faster"] == "ref").sum())
     _sector_summary(data, a, b, corners=corners, mini_wins=(won, len(sectors) - won))
+    show_energy = comparison_actions(data, year, round_number, kind)
 
     marks = sector_distances(data.ref.telemetry, data.ref.sectors)
     lap_len = float(aligned["Distance"].max())
@@ -334,55 +406,81 @@ def render() -> None:
     if len(marks) == 2:
         ranges.update({f"Sector {n}": (bounds[n - 1] - 30, bounds[n] + 30) for n in (1, 2, 3)})
 
-    with st.container(border=True, key="card-telemetry"):
+    tab_labels = ["Telemetry & Controls", "Track Map & Corners"]
+    if year == 2026:
+        tab_labels.append("2026 Energy & Driving Phases")
+    tab_labels.append("3D Ghost-Car Replay")
+    tabs = st.tabs(tab_labels)
+
+    with tabs[0], st.container(border=True, key="card-telemetry"):
+        corner_ranges: dict[str, tuple[float, float]] = {}
+        if not data.corners.empty and "Distance" in data.corners:
+            for _, crow in data.corners.iterrows():
+                cname = f"T{int(crow['Number'])}{crow.get('Letter') or ''}"
+                cd = float(crow["Distance"])
+                corner_ranges[cname] = (max(0.0, cd - 280.0), min(lap_len, cd + 240.0))
         with st.container(horizontal=True, vertical_alignment="center"):
-            ui.label("Telemetry")
+            ui.label("Telemetry · distance aligned")
             zoom = st.segmented_control("Zoom", list(ranges), key="ob_zoom", required=True, default="Full lap",
                                         label_visibility="collapsed")
-        note = ("Top panel: the gap along the lap, shaded in the colour of whoever is ahead. "
-                "Dotted lines mark corners, solid lines the sector boundaries.")
+            corner_pick = None
+            if corner_ranges:
+                corner_opts = ["All corners", *corner_ranges]
+                if ss.get("ob_corner_zoom") not in corner_opts:
+                    ss.ob_corner_zoom = "All corners"
+                corner_pick = st.selectbox("Focus corner", corner_opts, key="ob_corner_zoom",
+                                           label_visibility="collapsed", width=135)
+        active_range = corner_ranges.get(corner_pick) if corner_pick and corner_pick != "All corners" else ranges.get(zoom)
+        note = "Gap shaded by leader; dotted lines mark corners, dashed lines sector boundaries."
         if show_energy:
-            note += " Shaded bands on Speed/Throttle mark observed full-throttle speed loss and coasting."
+            note += " Red bands mark full-throttle speed loss; amber bands mark coasting."
         ui.note(note)
         if data.comparison_colors:
-            ui.note(f"Comparison colours: {a} is blue; {b} is orange. "
+            ui.note(f"Same-team comparison: {a} uses the team primary colour (solid); {b} uses the lighter team companion tone (dashed). "
                     f"The gap is above zero for {a}, below for {b}.")
         st.plotly_chart(
-            charts.readable(telemetry_figure(data, aligned, marks, ranges.get(zoom), energy_overlays=show_energy),
+            charts.readable(telemetry_figure(data, aligned, marks, active_range, energy_overlays=show_energy),
                             display_names),
-            width="stretch", key="ob_tel",
+            width="stretch", key="ob_tel", config={"displayModeBar": False},
         )
 
-    if year == 2026:
-        energy_view.render(data, (a, b))
+    with tabs[1]:
+        left, right = st.columns([6, 5], gap="large")
+        with left, st.container(border=True, key="card-map"):
+            ui.label("Who was faster where")
+            ui.note("The lap split into 25 equal mini-sectors, each in the colour of the quicker driver.")
+            st.plotly_chart(charts.readable(track_map(data, sectors), display_names),
+                            width="stretch", key="ob_map", config={"displayModeBar": False})
+        with right, st.container(border=True, key="card-corners"):
+            ui.label("Corner by corner")
+            ui.note("Time gained through each corner; hover for minimum speeds.")
+            st.plotly_chart(corner_gains(corners, a, b, ref_color=ref_color, other_color=other_color,
+                                        distinguish=data.comparison_colors),
+                            width="stretch", key="ob_corners", config={"displayModeBar": False})
+        with st.container(border=True, key="card-corner-table"):
+            ui.label("Corner-by-corner breakdown · speed, braking & throttle")
+            table = corners.rename(
+                columns={
+                    "RefMinSpeed": f"{a} km/h",
+                    "OtherMinSpeed": f"{b} km/h",
+                    "SpeedDiff": "Speed diff",
+                    "RefBrakeM": f"{a} brake (m)",
+                    "OtherBrakeM": f"{b} brake (m)",
+                    "RefThrottleM": f"{a} full throttle (+m)",
+                    "OtherThrottleM": f"{b} full throttle (+m)",
+                    "Gain": f"{a} gain (s)",
+                }
+            )[["Corner", f"{a} km/h", f"{b} km/h", "Speed diff", f"{a} brake (m)", f"{b} brake (m)",
+               f"{a} full throttle (+m)", f"{b} full throttle (+m)", f"{a} gain (s)"]]
+            st.caption("Brake (m) = metres before apex where braking begins. Full throttle (+m) = metres after minimum speed to reach 98%+ throttle.")
+            st.dataframe(table, hide_index=True, width="stretch")
 
-    with st.container(border=True, key="card-ob-duel"):
+    idx = 2
+    if year == 2026:
+        with tabs[idx]:
+            energy_view.render(data, (a, b), expanded=True)
+        idx += 1
+
+    with tabs[idx], st.container(border=True, key="card-ob-duel"):
         ui.label("Virtual track duel · Ghost-car replay")
         duel_view.render(data, (a, b), key_prefix="ob_duel")
-
-    left, right = st.columns([6, 5], gap="large")
-    with left, st.container(border=True, key="card-map"):
-        ui.label("Who was faster where")
-        ui.note("The lap split into 25 equal mini-sectors, each in the colour of the quicker driver.")
-        st.plotly_chart(charts.readable(track_map(data, sectors), display_names), width="stretch", key="ob_map")
-    with right, st.container(border=True, key="card-corners"):
-        ui.label("Corner by corner")
-        ui.note("Time gained through each corner; hover for minimum speeds.")
-        st.plotly_chart(corner_gains(corners, a, b, ref_color=ref_color, other_color=other_color,
-                                    distinguish=data.comparison_colors), width="stretch", key="ob_corners")
-    with st.expander("Corner-by-corner breakdown · speed, braking & throttle"):
-        table = corners.rename(
-            columns={
-                "RefMinSpeed": f"{a} km/h",
-                "OtherMinSpeed": f"{b} km/h",
-                "SpeedDiff": "Speed diff",
-                "RefBrakeM": f"{a} brake (m)",
-                "OtherBrakeM": f"{b} brake (m)",
-                "RefThrottleM": f"{a} full throttle (+m)",
-                "OtherThrottleM": f"{b} full throttle (+m)",
-                "Gain": f"{a} gain (s)",
-            }
-        )[["Corner", f"{a} km/h", f"{b} km/h", "Speed diff", f"{a} brake (m)", f"{b} brake (m)",
-           f"{a} full throttle (+m)", f"{b} full throttle (+m)", f"{a} gain (s)"]]
-        st.caption("Brake (m) = metres before apex where braking begins. Full throttle (+m) = metres after minimum speed to reach 98%+ throttle.")
-        st.dataframe(table, hide_index=True, width="stretch")

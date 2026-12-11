@@ -50,6 +50,11 @@ def test_summary_and_lap_switch_are_available_with_or_without_spatial_alignment(
     assert not page.exception and page.query_params["lap_b"] == "12"
     text = "".join(h.proto.body for h in page.get("html"))
     assert "2.000 s" in text and "Max Verstappen · L10 faster" in text
+    assert "by " in text and " s (" in text
+    page.button(key="ob_swap").click().run()
+    assert not page.exception
+    assert page.selectbox(key="ob_a").value == "PER" and page.selectbox(key="ob_b").value == "VER"
+    assert page.selectbox(key="ob_ref_lap").value == 12 and page.selectbox(key="ob_other_lap").value is None
 
 
 def test_failed_telemetry_can_be_retried_without_changing_the_selection(monkeypatch):
@@ -97,3 +102,9 @@ def test_2026_onboard_renders_energy_overlay_toggle(monkeypatch):
     assert toggle.value is True
     toggle.set_value(False).run()
     assert not page.exception and page.toggle(key="ob_energy_overlay").value is False
+    assert page.session_state["selected_race"] == (2026, 1, "R")
+    assert any(b.proto.label == "Race replay" for b in page.get("link_button"))
+    page.selectbox(key="ob_session").set_value("Q").run()
+    assert not page.exception
+    assert page.session_state["selected_race"] == (2026, 1, "Q")
+    assert any(b.proto.label == "Qualifying board" for b in page.get("link_button"))

@@ -12,7 +12,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 
 from gridpulse import plotstyle
-from gridpulse.style import COMPOUND_COLORS, COMPOUND_ORDER, COMPOUND_SYMBOLS
+from gridpulse.style import COMPOUND_COLORS, COMPOUND_ORDER, COMPOUND_SYMBOLS, teammate_color
 
 CONTEXT_GREY = "rgba(150,150,150,0.35)"
 HEIGHT = 460
@@ -427,15 +427,30 @@ def sector_gaps_chart(ideal: pd.DataFrame, order: list[str], dark: bool = True) 
     Opaque colours for the page's theme, so plotly can pick readable text for each cell.
     """
     rows = ideal.set_index("Driver").reindex([d for d in order if d in set(ideal["Driver"])])
-    gaps = rows[["S1", "S2", "S3"]] - ideal[["S1", "S2", "S3"]].min()
-    text = gaps.map(lambda g: "fastest" if g == 0 else ("" if pd.isna(g) else f"+{g:.3f}"))
+    sectors = rows[["S1", "S2", "S3"]]
+    gaps = sectors - ideal[["S1", "S2", "S3"]].min()
+    text = pd.DataFrame(index=gaps.index, columns=gaps.columns, dtype=object)
+    hover = pd.DataFrame(index=gaps.index, columns=gaps.columns, dtype=object)
+    for col in gaps.columns:
+        for drv in gaps.index:
+            g, s = gaps.at[drv, col], sectors.at[drv, col]
+            if pd.isna(g) or pd.isna(s):
+                text.at[drv, col] = ""
+                hover.at[drv, col] = ""
+            elif g == 0:
+                text.at[drv, col] = f"fastest<br>{s:.3f}"
+                hover.at[drv, col] = f"{s:.3f} s (fastest)"
+            else:
+                text.at[drv, col] = f"+{g:.3f}"
+                hover.at[drv, col] = f"{s:.3f} s (+{g:.3f})"
     fig = go.Figure(go.Heatmap(
-        z=gaps.to_numpy(), x=["Sector 1", "Sector 2", "Sector 3"], y=gaps.index, text=text.to_numpy(),
-        texttemplate="%{text}", textfont=dict(size=11),
+        z=gaps.to_numpy(), x=["Sector 1", "Sector 2", "Sector 3"], y=gaps.index,
+        text=text.to_numpy(), customdata=hover.to_numpy(),
+        texttemplate="%{text}", textfont=dict(size=10.5),
         colorscale=[[0, "#7C3AED" if dark else "#A855F7"], [0.0001, "#1E222A" if dark else "#F1F2F5"],
                     [1, "#C81E14" if dark else "#E5483F"]],
         zmin=0, zmax=max(float(np.nanmax(gaps.to_numpy())) if gaps.size else 0.5, 0.3), showscale=False,
-        hovertemplate="<b>%{y}</b> %{x}<br>%{text}<extra></extra>", xgap=3, ygap=3,
+        hovertemplate="<b>%{y}</b> %{x}<br>%{customdata}<extra></extra>", xgap=3, ygap=3,
     ))
     fig.update_layout(height=max(260, 38 * len(gaps) + 80), margin=dict(l=10, r=10, t=10, b=10))
     plotstyle.apply(fig)
@@ -465,9 +480,11 @@ def quali_evolution_chart(laps: pd.DataFrame, colors: dict[str, str], highlight:
         d = valid[valid["Driver"] == driver]
         if d.empty:
             continue
-        color = colors.get(driver, "#999")
-        symbol = "diamond" if color in seen else "circle"  # teammates share a colour
-        seen.add(color)
+        base_color = colors.get(driver, "#999")
+        is_mate = base_color in seen
+        color = teammate_color(base_color) if is_mate else base_color
+        symbol = "diamond" if is_mate else "circle"
+        seen.add(base_color)
         fig.add_trace(go.Scatter(x=d["Minute"], y=d["LapTime"], mode="markers+lines", name=driver,
                                  line=dict(color=color, width=1, dash="dot"),
                                  marker=dict(size=9, color=color, symbol=symbol), text=d["Hover"],
@@ -511,10 +528,12 @@ def quali_progression_chart(results: pd.DataFrame, colors: dict[str, str], highl
             continue
         all_times.extend(ys)
         is_hi = driver in highlight
-        color = colors.get(driver, "#999")
-        dash = "dash" if is_hi and color in seen else "solid"
+        base_color = colors.get(driver, "#999")
+        is_mate = is_hi and base_color in seen
+        color = teammate_color(base_color) if is_mate else base_color
+        dash = "dash" if is_mate else "solid"
         if is_hi:
-            seen.add(color)
+            seen.add(base_color)
         fig.add_trace(go.Scatter(
             x=xs, y=ys, mode="lines+markers", name=driver, showlegend=is_hi,
             line=dict(color=color if is_hi else CONTEXT_GREY, width=2.4 if is_hi else 1.0, dash=dash),
@@ -549,17 +568,11 @@ def _round_ticks(values) -> list:
     return [items[i] for i in indices]
 
 
-def _teammate_color(primary_hex: str) -> str:
-    """Return a high-contrast companion colour for the second driver of a team."""
-    h = primary_hex.lstrip("#")
-    if len(h) == 6:
-        r, g, b = (int(h[i : i + 2], 16) for i in (0, 2, 4))
-        if r > 180 and g < 165:  # red/orange teams pair crisply with cobalt blue
-            return "#2563EB"
-    return "#F97316"
+_teammate_color = teammate_color
 
 
-def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: list[str], color: str) -> go.Figure:
+def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: list[str], color: str,
+                       *, team: str | None = None) -> go.Figure:
     """Each driver's Grand Prix finishing position round by round, broken cleanly at retirements."""
     names = dict(zip(rounds["Round"], rounds["Location"]))
     all_rounds = sorted(rounds["Round"].astype(int).tolist())
@@ -573,7 +586,7 @@ def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: lis
     fig.add_annotation(x=1, xref="paper", y=10.5, text="Points (P10)", showarrow=False,
                        xanchor="right", yanchor="bottom", font=dict(size=9, color=CONTEXT_GREY))
 
-    palette = [color, _teammate_color(color)]
+    palette = [color, _teammate_color(color, team)]
     for i, driver in enumerate(drivers):
         d = gp[gp["Driver"] == driver].set_index("Round")
         if d.empty:
@@ -617,6 +630,33 @@ def team_results_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: lis
     shown_r = _round_ticks(rounds["Round"])
     fig.update_xaxes(title=None, tickvals=shown_r, ticktext=[f"R{r}" for r in shown_r], tickangle=0,
                      range=[0.4, rounds["Round"].max() + 0.6] if len(rounds) else None)
+    return fig
+
+
+def team_points_by_round_chart(results: pd.DataFrame, rounds: pd.DataFrame, drivers: list[str], color: str,
+                               *, team: str | None = None) -> go.Figure:
+    """Stacked points scored per Grand Prix weekend (GP + Sprint) by each driver of the team."""
+    names = dict(zip(rounds["Round"], rounds["Location"]))
+    all_rounds = sorted(rounds["Round"].astype(int).tolist())
+    sub = results[results["Driver"].isin(drivers)]
+    palette = [color, _teammate_color(color, team)]
+    fig = go.Figure()
+    for i, driver in enumerate(drivers):
+        pts = sub[sub["Driver"] == driver].groupby("Round")["Points"].sum()
+        ys = [float(pts.get(r, 0.0)) for r in all_rounds]
+        locs = [names.get(r, f"R{r}") for r in all_rounds]
+        fig.add_trace(go.Bar(
+            x=all_rounds, y=ys, name=driver,
+            marker=dict(color=palette[i % len(palette)], line=dict(width=0)),
+            customdata=locs,
+            hovertemplate=f"<b>{driver}</b> · R%{{x}} %{{customdata}}<br>%{{y:g}} pts<extra></extra>",
+        ))
+    fig.update_layout(barmode="stack", height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    plotstyle.apply(fig)
+    shown_r = _round_ticks(rounds["Round"])
+    fig.update_yaxes(title="Weekend points", rangemode="tozero")
+    fig.update_xaxes(title=None, tickvals=shown_r, ticktext=[f"R{r}" for r in shown_r], tickangle=0)
     return fig
 
 
@@ -676,7 +716,24 @@ def driver_results_chart(rows: pd.DataFrame, color: str) -> go.Figure:
     ticks = [1, 3, 5, 10, 15, 20]
     fig.update_yaxes(autorange=False, range=[floor + 0.8, 0.2], tickvals=ticks + [floor],
                      ticktext=[f"P{t}" for t in ticks] + ["DNF"], title=None)
-    fig.update_xaxes(title=None, tickvals=rows["Round"], ticktext=[f"R{r}" for r in rows["Round"]])
+    shown = _round_ticks(rows["Round"])
+    fig.update_xaxes(title=None, tickvals=shown, ticktext=[f"R{r}" for r in shown], tickangle=0)
+    return fig
+
+
+def driver_points_by_round_chart(rows: pd.DataFrame, color: str) -> go.Figure:
+    """Points scored per Grand Prix weekend (including sprints) for one driver."""
+    fig = go.Figure(go.Bar(
+        x=rows["Round"], y=rows["Points"], marker=dict(color=color),
+        customdata=rows[["Event"]],
+        hovertemplate="<b>R%{x} %{customdata[0]}</b><br>%{y:g} pts<extra></extra>",
+        showlegend=False,
+    ))
+    fig.update_layout(height=340, margin=dict(l=10, r=10, t=30, b=10), hovermode="closest")
+    plotstyle.apply(fig)
+    shown = _round_ticks(rows["Round"])
+    fig.update_yaxes(title="Weekend points", rangemode="tozero")
+    fig.update_xaxes(title=None, tickvals=shown, ticktext=[f"R{r}" for r in shown], tickangle=0)
     return fig
 
 
@@ -691,15 +748,17 @@ def points_progress_chart(progress: pd.DataFrame, lines: list[tuple[str, str, st
     for column, label, color in lines:
         if column not in progress:
             continue
-        dash = "dash" if color in seen else "solid"
+        is_repeat = color in seen
+        stroke = teammate_color(color) if is_repeat else color
+        dash = "dash" if is_repeat else "solid"
         seen.add(color)
         y = progress[column]
         fig.add_trace(go.Scatter(x=progress.index, y=y, mode="lines", name=label,
-                                 line=dict(color=color, width=2.5, dash=dash),
+                                 line=dict(color=stroke, width=2.5, dash=dash),
                                  customdata=[names.get(r, "") for r in progress.index],
                                  hovertemplate=f"<b>{label}</b> after %{{customdata}}<br>%{{y:.0f}} points<extra></extra>"))
         fig.add_annotation(x=progress.index[-1], y=y.iloc[-1], text=column if legend else label, showarrow=False,
-                           xanchor="left", xshift=6, font=dict(size=11, color=color))
+                           xanchor="left", xshift=6, font=dict(size=11, color=stroke))
     top = max((progress[c].max() for c, _, _ in lines if c in progress), default=0)
     _spread_end_labels(fig, max(top, 1), height=340)
     longest = max((len(c if legend else label) for c, label, _ in lines), default=3)

@@ -5,8 +5,7 @@ import streamlit as st
 
 from gridpulse import snapshots
 from gridpulse.drivers.profiles import profile as driver_profile
-from gridpulse.onboard.data import load_weekend
-from gridpulse.pitwall import charts, duel_view, event_names, tables, ui
+from gridpulse.pitwall import charts, duel_view, event_names, onboard_page, tables, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
 from gridpulse.pitwall.navigation import driver_codes, integer, select_season, url
 from gridpulse.quali.data import SESSIONS, QualiData, ideal_laps, lap_part, load_quali
@@ -27,14 +26,19 @@ def _cached_quali(year: int, round_number: int, kind: str, revision: tuple) -> Q
     return load_quali(year, round_number, kind)
 
 
-@st.cache_resource(show_spinner=False, max_entries=4)
 def _cached_duel_weekend(year: int, round_number: int, kind: str):
-    return load_weekend(year, round_number, kind)
+    return onboard_page.cached_weekend(year, round_number, kind)
 
 
-@st.cache_data(show_spinner=False, max_entries=16)
 def _cached_duel_compare(_weekend, key: tuple, ref: str, other: str):
-    return _weekend.compare(ref, other)
+    return onboard_page.cached_compare(_weekend, key, ref, other)
+
+
+def _swap_quali_duel() -> None:
+    ss = st.session_state
+    a, b = ss.get("q_duel_a"), ss.get("q_duel_b")
+    if a and b and a != b:
+        ss.q_duel_a, ss.q_duel_b = b, a
 
 
 def duel_selection(order: list[str], scope: tuple, state, requested: list[str]) -> tuple[str, str]:
@@ -65,6 +69,10 @@ def render() -> None:
     new_location = st.session_state.get("q_location_request") != location
     if new_location and requested_year in years:
         st.session_state.q_year = requested_year
+    elif "q_year" not in st.session_state and st.session_state.get("selected_race"):
+        sel_year = st.session_state.selected_race[0]
+        if sel_year in years:
+            st.session_state.q_year = sel_year
     year = select_season(years, key="q_year")
     races = cached_races(year)
     if races.empty:
@@ -75,23 +83,33 @@ def render() -> None:
         matches = races.index[races.RoundNumber == requested_round].tolist()
         if matches:
             st.session_state.q_event = int(matches[0])
+    elif "q_event" not in st.session_state and st.session_state.get("selected_race", (None,))[0] == year:
+        sel_round = st.session_state.selected_race[1]
+        matches = races.index[races.RoundNumber == sel_round].tolist()
+        if matches:
+            st.session_state.q_event = int(matches[0])
     if st.session_state.get("q_event") not in range(len(races)):
         st.session_state.q_event = len(races) - 1
     st.session_state.q_location_request = location
     i = st.sidebar.selectbox("Grand Prix", range(len(races)), index=len(races) - 1, format_func=lambda i: labels[i],
                              key="q_event")
+    round_number = int(races.loc[i, "RoundNumber"])
     kind = "Q"
     if "sprint" in str(races.loc[i, "EventFormat"]):
         if new_location and st.query_params.get("session") in ("Q", "SQ"):
             st.session_state.q_session = "Sprint Qualifying" if st.query_params["session"] == "SQ" else "Qualifying"
+        elif "q_session" not in st.session_state and st.session_state.get("selected_race", (None, None))[:2] == (year, round_number):
+            if st.session_state.selected_race[2] in ("Q", "SQ"):
+                st.session_state.q_session = "Sprint Qualifying" if st.session_state.selected_race[2] == "SQ" else "Qualifying"
         choice = st.sidebar.segmented_control("Session", ["Qualifying", "Sprint Qualifying"], key="q_session",
                                               default="Qualifying", required=True)
         kind = "SQ" if choice == "Sprint Qualifying" else "Q"
+    st.session_state.selected_race = (year, round_number, kind)
     ui.sidebar_footer()
 
     with st.spinner("Loading the session. The first load takes up to a minute; after that it's cached."):
         try:
-            q = cached_quali(year, int(races.loc[i, "RoundNumber"]), kind)
+            q = cached_quali(year, round_number, kind)
         except TimingUnavailable as exc:
             st.warning(str(exc), icon=":material/cloud_off:")
             st.stop()
@@ -153,7 +171,7 @@ def render() -> None:
             st.info("Fewer than two classified drivers in this session.")
         else:
             ss = st.session_state
-            c1, c2, c3 = st.columns([3, 3, 2], vertical_alignment="bottom")
+            c1, c2, c_swap, c3 = st.columns([3, 3, 1.1, 2], vertical_alignment="bottom")
             with c1:
                 a = st.selectbox("Driver 1", order, key="q_duel_a", format_func=names.get)
             choices_b = [d for d in order if d != a]
@@ -161,23 +179,42 @@ def render() -> None:
                 ss.q_duel_b = choices_b[0]
             with c2:
                 b = st.selectbox("Driver 2", choices_b, key="q_duel_b", format_func=names.get)
-            with c3:
-                st.link_button("Full telemetry", url("onboard", year=q.year, round=q.round_number,
-                                                     session=kind, drivers=f"{a},{b}"),
-                               icon=":material/speed:", width="stretch")
+            with c_swap:
+                st.button("Swap", key="q_duel_swap", on_click=_swap_quali_duel,
+                          icon=":material/compare_arrows:", width="stretch")
 
-            if snapshots.offline():
-                ui.note("Ghost-car track animation requires live or cached OpenF1 lap telemetry (unavailable offline).")
-            else:
+            duel_data = None
+            duel_error = None
+            if not snapshots.offline():
                 with st.spinner(f"Building virtual track duel for {names.get(a, a)} vs {names.get(b, b)}..."):
                     try:
                         weekend = _cached_duel_weekend(q.year, q.round_number, kind)
                         duel_data = _cached_duel_compare(weekend, (q.year, q.round_number, kind), a, b)
-                        duel_view.render(duel_data, (names.get(a, a), names.get(b, b)), key_prefix="q_duel",
-                                         parts=(lap_part(q, a, duel_data.ref.lap_number, duel_data.ref.lap_time.total_seconds()),
-                                                lap_part(q, b, duel_data.other.lap_number, duel_data.other.lap_time.total_seconds())))
                     except (TimingUnavailable, ValueError, Exception) as exc:
-                        st.info(f"Track duel telemetry unavailable for {names.get(a, a)} vs {names.get(b, b)}: {exc}")
+                        duel_error = exc
+
+            link_params = {"year": q.year, "round": q.round_number, "session": kind, "drivers": f"{a},{b}"}
+            if duel_data is not None:
+                link_params.update({"mode": "laps", "lap_a": duel_data.ref.lap_number, "lap_b": duel_data.other.lap_number})
+            with c3:
+                st.link_button("Full telemetry", url("onboard", **link_params),
+                               icon=":material/speed:", width="stretch")
+
+            if snapshots.offline():
+                ui.note("Ghost-car track animation requires live or cached OpenF1 lap telemetry (unavailable offline).")
+            elif duel_error is not None:
+                st.info(f"Track duel telemetry unavailable for {names.get(a, a)} vs {names.get(b, b)}: {duel_error}")
+            elif duel_data is not None:
+                parts = (lap_part(q, a, duel_data.ref.lap_number, duel_data.ref.lap_time.total_seconds()),
+                         lap_part(q, b, duel_data.other.lap_number, duel_data.other.lap_time.total_seconds()))
+                stage_notes = []
+                for drv, lap_obj, part in ((a, duel_data.ref, parts[0]), (b, duel_data.other, parts[1])):
+                    row = results[results["Driver"] == drv]
+                    if not row.empty and part and part in ("Q1", "Q2") and pd.notna(row.iloc[0].get("Q3")):
+                        stage_notes.append(f"{names.get(drv, drv)}'s overall fastest lap (L{lap_obj.lap_number}) was set in {part}, while the grid ranks Q3.")
+                if stage_notes:
+                    st.caption("Stage note · " + " ".join(stage_notes))
+                duel_view.render(duel_data, (names.get(a, a), names.get(b, b)), key_prefix="q_duel", parts=parts)
 
 
 def strip(q: QualiData, ideal: pd.DataFrame) -> None:
