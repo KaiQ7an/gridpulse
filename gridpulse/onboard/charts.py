@@ -198,7 +198,8 @@ def telemetry_figure(data: OnboardData, aligned, sector_marks: list[float] = (),
     return fig
 
 
-def track_map(data: OnboardData, sectors) -> go.Figure:
+def track_map(data: OnboardData, sectors, *, sector_marks: list[float] | None = None,
+              height: int = 520) -> go.Figure:
     """The circuit drawn in mini-sectors, each coloured by the faster driver."""
     tel = data.ref.telemetry
     x, y = rotate(tel["X"], tel["Y"], data.rotation)
@@ -254,7 +255,20 @@ def track_map(data: OnboardData, sectors) -> go.Figure:
     fig.add_shape(type="line", x0=sx - px_, y0=sy - py_, x1=sx + px_, y1=sy + py_, line=dict(color=MUTED, width=4))
     fig.add_annotation(x=sx + px_ * 2.2, y=sy + py_ * 2.2, text="START", showarrow=False, font=dict(size=9, color=MUTED))
 
-    fig.update_layout(height=520, margin=dict(l=4, r=4, t=36, b=4), legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
+    for s_idx, mark_d in enumerate(sector_marks or (), start=1):
+        if len(dist) > 5 and 0 < mark_d < dist.max():
+            mi = int(np.clip(np.searchsorted(dist, mark_d), 1, len(dist) - 2))
+            mx_, my_ = float(x[mi]), float(y[mi])
+            mdx = float(x[min(len(x) - 1, mi + 3)] - x[max(0, mi - 3)])
+            mdy = float(y[min(len(y) - 1, mi + 3)] - y[max(0, mi - 3)])
+            mn = np.hypot(mdx, mdy) or 1.0
+            nx_, ny_ = -mdy / mn * span * 0.024, mdx / mn * span * 0.024
+            fig.add_shape(type="line", x0=mx_ - nx_, y0=my_ - ny_, x1=mx_ + nx_, y1=my_ + ny_,
+                          line=dict(color="#E2E8F0", width=2.5))
+            fig.add_annotation(x=mx_ - nx_ * 2.1, y=my_ - ny_ * 2.1, text=f"S{s_idx}",
+                               showarrow=False, font=dict(size=9, color="#E2E8F0"))
+
+    fig.update_layout(height=height, margin=dict(l=4, r=4, t=36, b=4), legend=dict(orientation="h", yanchor="bottom", y=1.0, x=0))
     plotstyle.apply(fig)
     fig.update_xaxes(visible=False)
     fig.update_yaxes(visible=False, scaleanchor="x", scaleratio=1)
@@ -379,4 +393,61 @@ def gear_usage_chart(ref_gears: pd.DataFrame, other_gears: pd.DataFrame, ref: st
     plotstyle.apply(fig)
     fig.update_xaxes(title=None)
     fig.update_yaxes(title="Seconds in gear", rangemode="tozero")
+    return fig
+
+
+def quali_duel_delta_chart(data: OnboardData, aligned: pd.DataFrame, sector_marks: list[float]) -> go.Figure:
+    """Two-panel qualifying engineering trace: cumulative time delta (with team advantage shading) + speed."""
+    c1, c2 = data.colors
+    d1, d2 = data.dashes
+    l1, l2 = data.labels
+    dist = aligned["Distance"]
+    delta = aligned["Delta"]
+
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.06, row_heights=[0.44, 0.56])
+    pos_delta = np.where(delta >= 0, delta, 0.0)
+    neg_delta = np.where(delta <= 0, delta, 0.0)
+    fig.add_trace(go.Scatter(x=dist, y=pos_delta, mode="lines", line=dict(width=0),
+                             fill="tozeroy", fillcolor=_rgba(c1, 0.18), hoverinfo="skip", showlegend=False), row=1, col=1)
+    fig.add_trace(go.Scatter(x=dist, y=neg_delta, mode="lines", line=dict(width=0),
+                             fill="tozeroy", fillcolor=_rgba(c2, 0.18), hoverinfo="skip", showlegend=False), row=1, col=1)
+    fig.add_trace(
+        go.Scatter(
+            x=dist, y=delta, name=f"Gap ({l1} ahead > 0)", line=dict(color=c1, width=2.2),
+            hovertemplate=f"%{{y:+.3f}} s (+ = {l1} ahead)<extra></extra>", showlegend=False,
+        ),
+        row=1, col=1,
+    )
+    fig.add_hline(y=0, line=dict(color=MUTED, width=1, dash="dot"), row=1, col=1)
+
+    for col_name, name, color, dash in (("RefSpeed", l1, c1, d1), ("OtherSpeed", l2, c2, d2)):
+        if col_name in aligned:
+            fig.add_trace(
+                go.Scatter(
+                    x=dist, y=aligned[col_name], name=name, line=dict(color=color, dash=dash, width=2.0),
+                    hovertemplate="%{y:.0f} km/h<extra>%{fullData.name}</extra>",
+                ),
+                row=2, col=1,
+            )
+
+    for idx, x in enumerate(sector_marks, start=1):
+        fig.add_vline(x=x, line=dict(color="rgba(148,163,184,0.45)", width=1.2, dash="dash"))
+        fig.add_annotation(x=x, y=1.02, yref="paper", text=f"S{idx}/S{idx + 1}", showarrow=False,
+                           xanchor="center", yanchor="bottom", font=dict(size=9, color=MUTED))
+
+    last = -1e9
+    for _, c in data.corners.iterrows():
+        if c["Distance"] - last < 170:
+            continue
+        last = c["Distance"]
+        fig.add_vline(x=c["Distance"], line=dict(color="rgba(128,128,128,0.16)", width=1))
+        fig.add_annotation(x=c["Distance"], y=1.0, yref="paper", text=f"T{int(c['Number'])}",
+                           showarrow=False, yanchor="bottom", font=dict(size=8.5, color=MUTED))
+
+    fig.update_yaxes(title_text="Gap (s)", row=1, col=1)
+    fig.update_yaxes(title_text="Speed (km/h)", row=2, col=1)
+    fig.update_xaxes(title_text="Track distance (m)", row=2, col=1)
+    fig.update_layout(height=455, margin=dict(l=10, r=10, t=42, b=10), hovermode="x unified",
+                      legend=dict(orientation="h", yanchor="bottom", y=1.06, x=0))
+    plotstyle.apply(fig)
     return fig

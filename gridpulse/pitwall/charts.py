@@ -447,8 +447,11 @@ def sector_gaps_chart(ideal: pd.DataFrame, order: list[str], dark: bool = True) 
         z=gaps.to_numpy(), x=["Sector 1", "Sector 2", "Sector 3"], y=gaps.index,
         text=text.to_numpy(), customdata=hover.to_numpy(),
         texttemplate="%{text}", textfont=dict(size=10.5),
-        colorscale=[[0, "#7C3AED" if dark else "#A855F7"], [0.0001, "#1E222A" if dark else "#F1F2F5"],
-                    [1, "#C81E14" if dark else "#E5483F"]],
+        colorscale=(
+            [[0, "#7C3AED"], [0.0001, "#132620"], [0.18, "#1B2532"], [0.55, "#5B3418"], [1, "#C81E14"]]
+            if dark else
+            [[0, "#A855F7"], [0.0001, "#ECFDF5"], [0.18, "#F1F5F9"], [0.55, "#FEF3C7"], [1, "#E5483F"]]
+        ),
         zmin=0, zmax=max(float(np.nanmax(gaps.to_numpy())) if gaps.size else 0.5, 0.3), showscale=False,
         hovertemplate="<b>%{y}</b> %{x}<br>%{customdata}<extra></extra>", xgap=3, ygap=3,
     ))

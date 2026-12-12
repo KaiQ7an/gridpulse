@@ -165,3 +165,76 @@ def test_fresh_tyre_crossover_reports_extrapolation_from_measured_stints():
     current = pd.DataFrame([dict(Driver="A", Stint=2, TyreLife=5)])
     row = engineering.tyre_crossovers(fits, current).iloc[0]
     assert row["Laps ahead"] == 3 and row["Extrapolated"]
+
+
+def test_load_quali_minisectors_and_duel_delta_chart(monkeypatch, tmp_path):
+    from gridpulse import snapshots
+    from gridpulse.onboard.charts import quali_duel_delta_chart, track_map
+    from gridpulse.onboard.compare import align, minisectors
+    from gridpulse.quali.data import QualiData, load_quali_minisectors
+    from gridpulse.sources import openf1
+
+    monkeypatch.setattr(snapshots, "offline", lambda: False)
+    monkeypatch.setattr(openf1, "CACHE", tmp_path / "cache")
+
+    def fake_get(endpoint, **params):
+        if endpoint == "sessions":
+            return [{"session_key": 77, "session_name": "Qualifying", "date_start": "2026-12-05T14:00:00Z"}]
+        if endpoint == "drivers":
+            return [{"driver_number": 6, "name_acronym": "HAD"}, {"driver_number": 12, "name_acronym": "ANT"}]
+        if endpoint == "laps":
+            return [
+                {"driver_number": 6, "lap_number": 11, "lap_duration": 84.0,
+                 "duration_sector_1": 17.1, "duration_sector_2": 36.0, "duration_sector_3": 30.9,
+                 "segments_sector_1": [2049, 2051, 2049],
+                 "segments_sector_2": [2049, 2051, 2049, 2049],
+                 "segments_sector_3": [2051, 2051, 2048]},
+                {"driver_number": 12, "lap_number": 19, "lap_duration": 84.2,
+                 "duration_sector_1": 17.2, "duration_sector_2": 35.9, "duration_sector_3": 31.1,
+                 "segments_sector_1": [2048, 2049, 2048],
+                 "segments_sector_2": [2051, 2049, 2049, 2049],
+                 "segments_sector_3": [2049, 2048, 2048]},
+            ]
+        return []
+
+    monkeypatch.setattr(openf1, "get", fake_get)
+    q = QualiData(
+        "2026 Abu Dhabi Grand Prix", "Abu Dhabi Grand Prix", "Qualifying", 2026, 23, "Yas Marina",
+        pd.Timestamp("2026-12-05T14:00:00Z"), "OpenF1",
+        pd.DataFrame({"Position": [1, 2], "Driver": ["HAD", "ANT"], "Q1": [85.0, 85.1], "Q2": [84.5, 84.6],
+                      "Q3": [84.0, 84.2], "Out": ["", ""]}),
+        pd.DataFrame({"Driver": ["HAD", "ANT"], "LapNumber": [11, 19], "LapTime": [84.0, 84.2],
+                      "S1": [17.1, 17.2], "S2": [36.0, 35.9], "S3": [30.9, 31.1],
+                      "Minute": [55.0, 56.0], "Deleted": [False, False], "Part": ["Q3", "Q3"]}),
+        {"HAD": "#3671C6", "ANT": "#00D7B6"},
+    )
+    ms = load_quali_minisectors(q, "Q", stage="Q3")
+    assert list(ms["Driver"]) == ["HAD", "ANT"]
+    assert int(ms.loc[ms["Driver"] == "HAD", "PurpleCount"].iloc[0]) == 4
+    assert int(ms.loc[ms["Driver"] == "ANT", "PurpleCount"].iloc[0]) == 1
+
+    t = np.linspace(0, 80, 161)
+    angles = np.linspace(0, 2 * np.pi, len(t))
+    tel = pd.DataFrame({
+        "Time": pd.to_timedelta(t, unit="s"),
+        "Distance": np.linspace(0, 5000.0, len(t)),
+        "Speed": 220.0 + 40.0 * np.sin(angles),
+        "Throttle": np.full(len(t), 100.0),
+        "Brake": np.zeros(len(t), dtype=bool),
+        "nGear": np.full(len(t), 7),
+        "X": 800.0 * np.cos(angles),
+        "Y": 800.0 * np.sin(angles),
+    })
+    ref = DriverLap("HAD", "Red Bull", pd.Timedelta(seconds=80.0),
+                    (pd.Timedelta(seconds=26), pd.Timedelta(seconds=27), pd.Timedelta(seconds=27)),
+                    "SOFT", 2.0, 11, tel, "#3671C6")
+    other = DriverLap("ANT", "Mercedes", pd.Timedelta(seconds=80.2),
+                      (pd.Timedelta(seconds=26.1), pd.Timedelta(seconds=26.9), pd.Timedelta(seconds=27.2)),
+                      "SOFT", 2.0, 19, tel, "#00D7B6")
+    data = OnboardData("2026 Test GP", "Qualifying", ref, other,
+                       pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"]), 0.0)
+    aligned = align(ref.telemetry, other.telemetry)
+    fig_delta = quali_duel_delta_chart(data, aligned, [1650.0, 3350.0])
+    fig_map = track_map(data, minisectors(aligned, n=25), sector_marks=[1650.0, 3350.0], height=455)
+    assert len(fig_delta.data) >= 4
+    assert len(fig_map.data) >= 2

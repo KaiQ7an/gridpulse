@@ -14,7 +14,7 @@ from gridpulse.onboard.data import DriverLap, OnboardData
 from gridpulse.onboard.duel_player import read_asset
 from gridpulse.onboard.quality import comparison_issues
 
-TYRE_RING = {"SOFT": "#EF4444", "MEDIUM": "#FACC15", "HARD": "#F8FAFC",
+TYRE_RING = {"SOFT": "#E62832", "MEDIUM": "#FACC15", "HARD": "#F8FAFC",
              "INTERMEDIATE": "#22C55E", "WET": "#3B82F6"}
 
 
@@ -677,11 +677,12 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     def pack(lap: DriverLap, sample: dict, line: dict, px: np.ndarray, py: np.ndarray,
              mx: np.ndarray, my: np.ndarray, mz: np.ndarray, color: str, dash: str, label: str,
              secs: list[float | None], sec_colors: list[str | None]) -> dict:
-        comp = str(lap.compound or "SOFT").upper()
+        comp = str(lap.compound).strip().upper()
         lx, ly = to_metres(line["x"], line["y"])
         return {
             "code": lap.driver,
             "team": lap.team,
+            "racing_number": getattr(lap, "racing_number", None),
             "label": label,
             "color": color,
             "tyre": comp[0] if comp in TYRE_RING else "?",
@@ -723,7 +724,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     note = weather_note or ("Wet / Intermediate tyres fitted" if wet_tyres else "")
     return {
         "title": data.name,
-        "motion_version": 32,
+        "motion_version": 37,
         "session": data.session_name,
         "wet": is_wet,
         "weather_note": note,
@@ -755,7 +756,7 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
                                 f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
                                 f'<script>\n{read_asset("three.min.js")}\n</script>')
     for name in ("GLTFLoader.js", "motion.js", "chase3d.js", "player.js"):
-        html_src = html_src.replace(f'<script src="./{name}?v=motion32"></script>',
+        html_src = html_src.replace(f'<script src="./{name}?v=motion37"></script>',
                                     f'<script>\n{read_asset(name)}\n</script>')
     return html_src
 

@@ -193,6 +193,131 @@ def shared_stages(q: QualiData, a: str, b: str) -> list[str]:
             if stage_lap_number(q, a, p) is not None and stage_lap_number(q, b, p) is not None]
 
 
+def _openf1_cached_or_live(endpoint: str, **params) -> list[dict]:
+    key = hashlib.sha1(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()[:16]
+    cached = openf1.CACHE / endpoint / f"{key}.json"
+    if cached.exists():
+        try:
+            return json.loads(cached.read_text())
+        except (ValueError, OSError):
+            pass
+    if snapshots.offline():
+        return []
+    return openf1.get(endpoint, **params)
+
+
+def load_quali_minisectors(q: QualiData, kind: str, *, stage: str | None = None) -> pd.DataFrame:
+    """Official FIA live-timing mini-sector segments (2048=yellow, 2049=green, 2051=purple, 2064=pit)
+    for each driver's fastest valid lap in `stage` ('Q1'/'Q2'/'Q3') or overall session (`stage=None`)."""
+    cols = ["Driver", "LapNumber", "Part", "LapTime", "S1", "S2", "S3",
+            "Seg1", "Seg2", "Seg3", "PurpleCount", "GreenCount", "YellowCount"]
+    if q.year < openf1.FIRST_SEASON or q.laps.empty:
+        return pd.DataFrame(columns=cols)
+    try:
+        day = pd.Timestamp(q.date).date()
+        wanted = {session_name(q.year, kind), SESSIONS[kind]}
+        sessions = _openf1_cached_or_live("sessions", year=q.year)
+        if not sessions and snapshots.offline():
+            for path in sorted((openf1.CACHE / "sessions").glob("*.json")):
+                try:
+                    sessions = json.loads(path.read_text())
+                    if any(r.get("session_name") in wanted and pd.Timestamp(r["date_start"]).date() == day
+                           for r in sessions):
+                        break
+                except (ValueError, KeyError, TypeError, OSError):
+                    sessions = []
+        match = next(
+            (r for r in sessions if r.get("session_name") in wanted
+             and pd.Timestamp(r["date_start"]).date() == day and not r.get("is_cancelled")),
+            None,
+        )
+        if match is None:
+            return pd.DataFrame(columns=cols)
+        sk = match["session_key"]
+        drv_rows = _openf1_cached_or_live("drivers", session_key=sk)
+        lap_rows = _openf1_cached_or_live("laps", session_key=sk)
+        if not drv_rows or not lap_rows:
+            return pd.DataFrame(columns=cols)
+        drivers_df = pd.DataFrame(drv_rows).drop_duplicates("driver_number")
+        code_map = dict(zip(drivers_df["driver_number"], drivers_df["name_acronym"]))
+
+        by_num: dict[tuple[str, int], dict] = {}
+        by_drv: dict[str, list[dict]] = {}
+        for item in lap_rows:
+            c = code_map.get(item.get("driver_number"))
+            ln = item.get("lap_number")
+            if not c or ln is None:
+                continue
+            by_num[(str(c), int(ln))] = item
+            by_drv.setdefault(str(c), []).append(item)
+
+        def clean_seg(vals) -> tuple:
+            if not isinstance(vals, (list, tuple)):
+                return ()
+            return tuple(int(v) if v is not None and pd.notna(v) else None for v in vals)
+
+        valid_all = q.laps[~q.laps["Deleted"]].dropna(subset=["LapTime", "LapNumber"])
+        records = []
+        for drv in q.results["Driver"].dropna().tolist():
+            d_valid = valid_all[valid_all["Driver"] == drv]
+            if d_valid.empty:
+                continue
+            if stage in PARTS:
+                target_ln = stage_lap_number(q, drv, stage)
+                if target_ln is None:
+                    continue
+                cand = d_valid[d_valid["LapNumber"] == target_ln]
+                best_row = cand.loc[cand["LapTime"].idxmin()] if not cand.empty else d_valid.loc[d_valid["LapTime"].idxmin()]
+            else:
+                best_row = d_valid.loc[d_valid["LapTime"].idxmin()]
+                target_ln = int(best_row["LapNumber"])
+
+            lap_dur = float(best_row["LapTime"])
+            raw_hit = by_num.get((drv, int(target_ln)))
+            if raw_hit is None or not any(raw_hit.get(f"segments_sector_{i}") for i in (1, 2, 3)):
+                # Fallback match by lap duration within 5 ms if archive & OpenF1 lap numbers differ
+                candidates = [r for r in by_drv.get(drv, [])
+                              if r.get("lap_duration") is not None and abs(float(r["lap_duration"]) - lap_dur) < 0.005]
+                if candidates:
+                    raw_hit = candidates[0]
+            if raw_hit is None:
+                continue
+
+            s1 = clean_seg(raw_hit.get("segments_sector_1"))
+            s2 = clean_seg(raw_hit.get("segments_sector_2"))
+            s3 = clean_seg(raw_hit.get("segments_sector_3"))
+            if not (s1 or s2 or s3):
+                continue
+            flat = [v for seg in (s1, s2, s3) for v in seg if v is not None]
+            part_val = best_row.get("Part") if "Part" in best_row and pd.notna(best_row.get("Part")) else (
+                lap_part(q, drv, int(target_ln), lap_dur)
+            )
+            records.append({
+                "Driver": drv,
+                "LapNumber": int(target_ln),
+                "Part": part_val,
+                "LapTime": lap_dur,
+                "S1": float(best_row["S1"]) if pd.notna(best_row.get("S1")) else (
+                    float(raw_hit["duration_sector_1"]) if raw_hit.get("duration_sector_1") is not None else np.nan
+                ),
+                "S2": float(best_row["S2"]) if pd.notna(best_row.get("S2")) else (
+                    float(raw_hit["duration_sector_2"]) if raw_hit.get("duration_sector_2") is not None else np.nan
+                ),
+                "S3": float(best_row["S3"]) if pd.notna(best_row.get("S3")) else (
+                    float(raw_hit["duration_sector_3"]) if raw_hit.get("duration_sector_3") is not None else np.nan
+                ),
+                "Seg1": s1,
+                "Seg2": s2,
+                "Seg3": s3,
+                "PurpleCount": sum(1 for v in flat if v == 2051),
+                "GreenCount": sum(1 for v in flat if v == 2049),
+                "YellowCount": sum(1 for v in flat if v == 2048),
+            })
+        return pd.DataFrame(records, columns=cols)
+    except Exception:
+        return pd.DataFrame(columns=cols)
+
+
 def load_quali_weather(q: QualiData, kind: str) -> pd.DataFrame:
     """Session weather timeline (Minute, TrackTemp, AirTemp, Humidity, Pressure, WindSpeed, WindDirection, Rainfall)
     from OpenF1's cached weather endpoint, aligned to the qualifying session clock."""

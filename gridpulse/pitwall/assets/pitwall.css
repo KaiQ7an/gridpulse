@@ -562,3 +562,95 @@ section[data-testid="stMain"] [data-testid="stPageLink-NavLink"]:hover {
   transition: border-color 0.14s, background 0.14s; }
 .pl-sq-chip:hover { border-color: rgba(245,183,0,0.65); background: rgba(245,183,0,0.08); text-decoration: none; }
 .pl-sq-chip.active { border-color: #F5B700; background: rgba(245,183,0,0.14); color: light-dark(#8a5f00, #F5B700); }
+
+/* Visual Gap-to-Pole bar in Qualifying classification */
+.pl-q .q-pole-tag {
+  font-size: 0.66rem; font-weight: 800; letter-spacing: 0.06em;
+  color: #C084FC;
+}
+.pl-q .q-gap-cell {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 2px;
+}
+.pl-q .q-gap-bar {
+  display: block; height: 2.5px; border-radius: 2px; opacity: 0.78;
+}
+
+/* MultiViewer / Pit-Wall style FIA Qualifying Mini-Sector Timing Matrix */
+.pl-ms-wrap {
+  container-type: inline-size; overflow-x: auto; max-width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.pl-ms-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px;
+  padding: 6px 8px; margin-bottom: 6px; border-radius: 6px;
+  background: light-dark(rgba(15,23,42,0.035), rgba(255,255,255,0.03));
+  border: 1px solid rgba(128,128,128,0.16);
+  font-size: 0.70rem; color: var(--gp-muted);
+}
+.pl-ms-legend .ms-k {
+  font-size: 0.63rem; font-weight: 800; letter-spacing: 0.10em;
+  color: light-dark(#334155, #cbd5e1);
+}
+.pl-ms-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.pl-ms-legend .ms-led { width: 9px; height: 9px; flex-shrink: 0; }
+
+.pl-ms-row {
+  display: grid;
+  grid-template-columns: 20px minmax(64px, 0.72fr) repeat(3, minmax(116px, 1.35fr));
+  gap: 8px; min-width: 465px; align-items: center;
+  padding: 5.5px 6px;
+  border-bottom: 1px solid rgba(128,128,128,0.13);
+  font-size: 0.78rem; line-height: 1.2;
+}
+a.pl-ms-row { color: inherit; text-decoration: none; cursor: pointer; transition: background 0.12s; }
+a.pl-ms-row:hover { background: rgba(128,128,128,0.09); }
+a.pl-ms-row.selected, div.pl-ms-row.selected {
+  box-shadow: inset 3px 0 var(--gp-accent);
+  background: rgba(225, 6, 0, 0.045);
+}
+.pl-ms-row.head {
+  font-size: 0.62rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--gp-muted); border-bottom: 1px solid rgba(128,128,128,0.28); padding-top: 2px;
+}
+.pl-ms-row .pos { text-align: right; opacity: 0.65; font-size: 0.75rem; }
+.pl-ms-row .ms-hsec { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; }
+.pl-ms-row .ms-hsec b { color: light-dark(#0f172a, #e2e8f0); }
+.pl-ms-row .ms-hsec small { font-size: 0.62rem; opacity: 0.85; text-transform: none; letter-spacing: 0; }
+.pl-ms-row .ms-hsec .ms-cnt { margin-left: 5px; opacity: 0.6; }
+
+.pl-ms-row .ms-drv { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pl-ms-row .ms-team-bar { display: block; width: 3px; height: 22px; border-radius: 2px; flex-shrink: 0; }
+.pl-ms-row .ms-drv-txt { display: flex; flex-direction: column; min-width: 0; }
+.pl-ms-row .ms-drv-txt b {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.79rem; letter-spacing: 0.02em;
+}
+.pl-ms-row .ms-drv-txt small { font-size: 0.63rem; color: var(--gp-muted); white-space: nowrap; }
+
+.pl-ms-sec { display: flex; flex-direction: column; gap: 3.5px; min-width: 0; }
+.ms-sec-top {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ms-time { font-size: 0.74rem; font-weight: 700; }
+.ms-time.purple { color: light-dark(#7e22ce, #d8b4fe); font-weight: 800; }
+.ms-time.muted { color: var(--gp-muted); }
+.ms-delta { font-size: 0.65rem; font-weight: 700; }
+.ms-delta.purple {
+  font-size: 0.57rem; letter-spacing: 0.05em; padding: 0.5px 4px; border-radius: 3px;
+  background: rgba(168,85,247,0.22); color: light-dark(#6b21a8, #e9d5ff);
+}
+.ms-delta.tight { color: light-dark(#15803d, #86efac); }
+.ms-delta.mid { color: var(--gp-muted); }
+.ms-delta.slow { color: light-dark(#b45309, #fcd34d); }
+
+.ms-leds { display: grid; gap: 2px; width: 100%; }
+.ms-led {
+  display: block; height: 7.5px; border-radius: 1.5px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.22);
+}
+.ms-led.purple { background: #a855f7; box-shadow: inset 0 1px 0 rgba(255,255,255,0.35), 0 0 5px rgba(168,85,247,0.34); }
+.ms-led.green { background: #10b981; }
+.ms-led.yellow { background: #eab308; }
+.ms-led.pit { background: repeating-linear-gradient(135deg, #64748b 0 2px, rgba(100,116,139,0.25) 2px 4px); }
+.ms-led.empty { background: rgba(128,128,128,0.14); box-shadow: none; }

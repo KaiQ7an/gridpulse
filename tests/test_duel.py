@@ -57,6 +57,22 @@ def test_build_duel_player_and_gif_export():
     assert img.format == "GIF" and getattr(img, "n_frames", 1) == 12
 
 
+def test_qualifying_model_uses_the_selected_laps_compound_and_number():
+    ref = _circle_lap("LEC", 80)
+    other = _circle_lap("ANT", 81)
+    ref.racing_number = "16"
+    other.compound = "INTERMEDIATE"
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    data = OnboardData("Test GP", "Qualifying", ref, other, corners, 0.0)
+    duel = build_track_duel(data, n_frames=40)
+    assert (duel["ref"]["tyre"], duel["ref"]["tyre_color"], duel["ref"]["racing_number"]) == ("S", "#E62832", "16")
+    assert duel["other"]["tyre"] == "I"
+    assert duel["other"]["racing_number"] is None
+
+    ref.compound = None
+    assert build_track_duel(data, n_frames=40)["ref"]["tyre"] == "?"
+
+
 def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():
     corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
     ref = _circle_lap("VER", 80.0)

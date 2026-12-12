@@ -7,7 +7,10 @@ import streamlit as st
 
 from gridpulse import engineering, snapshots
 from gridpulse.drivers.profiles import profile as driver_profile
+from gridpulse.onboard.charts import quali_duel_delta_chart, track_map
+from gridpulse.onboard.compare import align, minisectors, sector_distances
 from gridpulse.onboard.duel import sector_benchmarks_from_laps
+from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall import charts, duel_view, event_names, onboard_page, tables, ui
 from gridpulse.pitwall.data import FIRST_SEASON, completed_races
 from gridpulse.pitwall.navigation import driver_codes, integer, select_season, url
@@ -17,6 +20,7 @@ from gridpulse.quali.data import (
     ideal_laps,
     lap_part,
     load_quali,
+    load_quali_minisectors,
     load_quali_weather,
     shared_stages,
     stage_lap_number,
@@ -42,6 +46,12 @@ def _cached_quali(year: int, round_number: int, kind: str, revision: tuple) -> Q
 @st.cache_data(show_spinner=False, max_entries=16)
 def _cached_quali_weather(_q: QualiData, year: int, round_number: int, kind: str) -> pd.DataFrame:
     return load_quali_weather(_q, kind)
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def _cached_quali_minisectors(_q: QualiData, year: int, round_number: int, kind: str,
+                              stage: str | None) -> pd.DataFrame:
+    return load_quali_minisectors(_q, kind, stage=stage)
 
 
 def _cached_duel_weekend(year: int, round_number: int, kind: str):
@@ -223,18 +233,40 @@ def render() -> None:
                 st.session_state.q_sector_stage = "All"
             sector_stage = st.segmented_control("Stage", stage_labels, key="q_sector_stage",
                                                 default="All", required=True, label_visibility="collapsed")
-        if sector_stage != "All":
-            base_part = "Q" + sector_stage[-1]
+        base_part = ("Q" + sector_stage[-1]) if sector_stage != "All" else None
+        if base_part:
             stage_ideal = ideal_laps(q.laps[q.laps["Part"] == base_part])
-            ui.note(f"Each driver's best {sector_stage} sector against the fastest in {sector_stage}.")
             stage_drivers = [d for d in (order if everyone else order[:10]) if d in set(stage_ideal["Driver"])]
         else:
             stage_ideal = ideal
-            ui.note("Each driver's best sector across the session against the fastest overall.")
             stage_drivers = order if everyone else order[:10]
-        dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
-        st.plotly_chart(charts.readable(charts.sector_gaps_chart(stage_ideal, stage_drivers, dark), names),
-                        width="stretch", key="chart_sectors", config={"displayModeBar": False})
+
+        ms_df = _cached_quali_minisectors(q, q.year, q.round_number, kind, base_part)
+        has_ms = not ms_df.empty
+        sec_view = "Sector heatmap"
+        if has_ms:
+            if st.session_state.get("q_sector_view") not in ("Mini-sector board", "Sector heatmap"):
+                st.session_state.q_sector_view = "Mini-sector board"
+            sec_view = st.segmented_control(
+                "View", ["Mini-sector board", "Sector heatmap"],
+                key="q_sector_view", default="Mini-sector board",
+                required=True, label_visibility="collapsed",
+            )
+        if sec_view == "Mini-sector board" and has_ms:
+            scope_lbl = sector_stage if base_part else "fastest qualifying lap"
+            ui.note(f"Official FIA live-timing mini-sector loops and sector splits on each driver's {scope_lbl}. Click any row to load into the 3D duel.")
+            pos_map = {str(r.Driver): int(r.Position) for r in results.itertuples() if pd.notna(r.Position)}
+            tables.quali_minisector_board(ms_df, stage_drivers, q.team_colors, names=names,
+                                          compare_urls=compare_urls, selected=(current_a, current_b),
+                                          sprint=is_sq, positions=pos_map)
+        else:
+            if base_part:
+                ui.note(f"Each driver's best {sector_stage} sector against the fastest in {sector_stage}.")
+            else:
+                ui.note("Each driver's best sector across the session against the fastest overall.")
+            dark = getattr(getattr(st.context, "theme", None), "type", "dark") != "light"
+            st.plotly_chart(charts.readable(charts.sector_gaps_chart(stage_ideal, stage_drivers, dark), names),
+                            width="stretch", key="chart_sectors", config={"displayModeBar": False})
 
     evo_col, prog_col = st.columns(2, gap="large")
     with evo_col, st.container(border=True, key="card-evolution"):
@@ -363,6 +395,34 @@ def render() -> None:
                 duel_view.render(duel_data, (names.get(a, a), names.get(b, b)),
                                  key_prefix="q_duel", parts=parts, wet=duel_wet, weather_note=wet_banner_note,
                                  sector_benchmarks=sec_bench)
+
+                if not (comparison_issues(duel_data.ref.telemetry) or comparison_issues(duel_data.other.telemetry)):
+                    aligned = align(duel_data.ref.telemetry, duel_data.other.telemetry)
+                    ms_25 = minisectors(aligned, n=25)
+                    marks = sector_distances(duel_data.ref.telemetry, duel_data.ref.sectors)
+                    won_a = int((ms_25["Faster"] == "ref").sum())
+                    won_b = len(ms_25) - won_a
+                    peak = ms_25.loc[ms_25["Gain"].abs().idxmax()]
+                    peak_who = a if peak["Gain"] >= 0 else b
+                    label_map = dict(zip(duel_data.labels, (names.get(a, a), names.get(b, b))))
+
+                    st.divider()
+                    ui.label("Spatial mini-sector dominance & cumulative delta trace")
+                    ui.note(f"25 equal-distance GPS mini-sectors across the lap · "
+                            f"{names.get(a, a)} won {won_a} vs {names.get(b, b)} {won_b} · "
+                            f"Peak single segment: M{int(peak['Sector'])} ({int(peak['Start'])}–{int(peak['End'])} m, "
+                            f"{peak_who} −{abs(float(peak['Gain'])):.3f} s).")
+                    dom_l, dom_r = st.columns([5, 7], gap="large")
+                    with dom_l:
+                        st.plotly_chart(
+                            charts.readable(track_map(duel_data, ms_25, sector_marks=marks, height=455), label_map),
+                            width="stretch", key="q_duel_track_dom", config={"displayModeBar": False},
+                        )
+                    with dom_r:
+                        st.plotly_chart(
+                            charts.readable(quali_duel_delta_chart(duel_data, aligned, marks), label_map),
+                            width="stretch", key="q_duel_delta_trace", config={"displayModeBar": False},
+                        )
 
 
 def strip(q: QualiData, ideal: pd.DataFrame, *, sprint: bool = False,

@@ -45,7 +45,7 @@ def cached_weekend(year: int, round_number: int, kind: str, validity_version: in
 
 @st.cache_data(show_spinner=False, max_entries=16)
 def cached_compare(_weekend, key: tuple, ref: str, other: str, ref_lap: int | None = None,
-                   other_lap: int | None = None, validity_version: int = 4) -> OnboardData:
+                   other_lap: int | None = None, validity_version: int = 5) -> OnboardData:
     return _weekend.compare(ref, other, ref_lap, other_lap)
 
 
@@ -372,7 +372,7 @@ def render() -> None:
 
     try:
         with st.spinner("Loading both laps' telemetry..."):
-            data = cached_compare(weekend, (year, round_number, kind), a, b, lap_a, lap_b, validity_version=3)
+            data = cached_compare(weekend, (year, round_number, kind), a, b, lap_a, lap_b)
     except (ValueError, TimingUnavailable) as exc:
         st.warning(str(exc))
         st.button("Choose other laps", key="ob_choose_laps", on_click=_choose_laps)

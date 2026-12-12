@@ -485,6 +485,64 @@
     return geo;
   }
 
+  // Hex paint references are display colours. This bundle uses Three r149's
+  // legacy colour management, while the material shader works in linear light.
+  function paintColour(hex) {
+    const color = new THREE.Color(hex);
+    if (THREE.ColorManagement.legacyMode) color.convertSRGBToLinear();
+    return color;
+  }
+
+  function sidewallInk(car) {
+    const names = { S: "SOFT", M: "MEDIUM", H: "HARD", I: "INTERMEDIATE", W: "WET" };
+    if (!names[car.tyre]) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+    ctx.translate(256, 256);
+    ctx.strokeStyle = ctx.fillStyle = car.tyre_color;
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 218, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.font = "bold 21px sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    const family = car.tyre === "I" || car.tyre === "W" ? "CINTURATO" : "P ZERO";
+    for (const [word, centre] of [[names[car.tyre], 0], [family, Math.PI]]) {
+      const spacing = 0.090;
+      Array.from(word).forEach((char, index) => {
+        ctx.save();
+        ctx.rotate(centre + (index - (word.length - 1) / 2) * spacing);
+        ctx.fillText(char, 0, -192);
+        ctx.restore();
+      });
+    }
+    const map = new THREE.CanvasTexture(canvas);
+    setSRGBTexture(map);
+    return new THREE.MeshStandardMaterial({ map: map, alphaTest: 0.35,
+      roughness: 0.81, metalness: 0, side: THREE.DoubleSide });
+  }
+
+  function addSidewalls(spin, radius, width, ink) {
+    if (!ink) return;
+    // Follow the three shoulder stations of the rubber mesh. A flat ring at
+    // the mean width disappears into the bulging sidewall at grazing angles.
+    const profile = [[0.68, 0.96], [0.84, 0.995], [0.945, 0.975]];
+    const points = profile.map(([r, w]) => new THREE.Vector2(r * radius, w * width + 0.0015));
+    const geometry = new THREE.LatheGeometry(points, 64);
+    geometry.rotateX(Math.PI / 2);
+    const pos = geometry.attributes.position, uv = geometry.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      uv.setXY(i, 0.5 + pos.getX(i) / (2 * radius), 0.5 + pos.getY(i) / (2 * radius));
+    }
+    for (const side of [-1, 1]) {
+      const wall = new THREE.Mesh(geometry, ink);
+      wall.rotation.y = side < 0 ? Math.PI : 0;
+      spin.add(wall);
+    }
+  }
+
   function buildWheelBrowGeometry(tyreRadius) {
     // Concentric circular 2026 carbon over-wheel wake deflector (18mm clear of spinning tyre)
     const rIn = tyreRadius + 0.018;
@@ -991,10 +1049,9 @@
   function buildCarRig(carData, isRef, contactTex) {
     const rig = new THREE.Group();
 
-    // Base color luminance guard so pure white liveries never clip out highlights
-    const paintColor = new THREE.Color(carData.color || (isRef ? "#2563eb" : "#10b981"));
-    const darkPaint = paintColor.clone().multiplyScalar(0.55);
-    const tyreAccent = new THREE.Color(carData.tyre_color || "#ef4444");
+    const livery = resolveLivery2026(carData);
+    const paintColor = paintColour(livery.primary);
+    const darkPaint = paintColour(livery.wings);
 
     // Distinct calibrated PBR materials
     const paintMat = new THREE.MeshPhysicalMaterial({
@@ -1023,14 +1080,14 @@
       envMapIntensity: 0.72,
     });
     const carbonMat = new THREE.MeshStandardMaterial({
-      color: 0x161920,
-      metalness: 0.14,
-      roughness: 0.44,
+      color: paintColour("#30343a"),
+      metalness: 0.04,
+      roughness: 0.54,
       envMapIntensity: 0.45,
       side: THREE.DoubleSide,
     });
     const rubberMat = new THREE.MeshStandardMaterial({
-      color: 0x101216, // Rich dark charcoal rubber so sidewall curvature & alloy rim read clearly without greying
+      color: paintColour("#24262a"),
       metalness: 0.02,
       roughness: 0.90,
       envMapIntensity: 0.14,
@@ -1054,11 +1111,7 @@
       clearcoat: 1.0,
       envMapIntensity: 1.4,
     });
-    const tyreStripeMat = new THREE.MeshStandardMaterial({
-      color: tyreAccent,
-      roughness: 0.45,
-      metalness: 0.05,
-    });
+    const tyreStripeMat = sidewallInk(carData);
     const tailLightMat = new THREE.MeshStandardMaterial({
       color: 0x7c1818,
       emissive: new THREE.Color(0xc81414),
@@ -1411,12 +1464,7 @@
       nutMesh.rotation.x = Math.PI * 0.5;
       spin.add(nutMesh);
 
-      const ringMesh = new THREE.Mesh(
-        new THREE.TorusGeometry(ws.r * 0.72, 0.018, 8, 28),
-        tyreStripeMat
-      );
-      ringMesh.position.z = ws.side * (ws.hw * 0.98);
-      spin.add(ringMesh);
+      addSidewalls(spin, ws.r, ws.hw, tyreStripeMat);
     });
 
     const carObj = {
@@ -1446,10 +1494,10 @@
   }
 
   const TEAM_LIVERIES_2026 = {
-    "red bull": { primary: "#1a387a", secondary: "#111b36", nose: "#ffd400", accent: "#e10600", wings: "#162d63", mode: 1, rough: 0.36, metal: 0.14, coat: 0.25 },
+    "red bull": { primary: "#102859", secondary: "#0b1734", nose: "#ffd400", accent: "#e10600", wings: "#102044", mode: 1, rough: 0.29, metal: 0.12, coat: 0.58 },
     "racing bulls": { primary: "#f4f6fa", secondary: "#1a306e", nose: "#f4f6fa", accent: "#e10600", wings: "#1a306e", mode: 2, rough: 0.20, metal: 0.10, coat: 0.95 },
     "mercedes": { primary: "#181e27", secondary: "#cfd7e2", nose: "#d4dce6", accent: "#00e5cc", wings: "#181e27", mode: 3, rough: 0.22, metal: 0.36, coat: 0.88 },
-    "ferrari": { primary: "#e00606", secondary: "#14171d", nose: "#ffd400", accent: "#f8fafc", wings: "#e00606", mode: 4, rough: 0.16, metal: 0.12, coat: 1.0 },
+    "ferrari": { primary: "#e00606", secondary: "#14171d", nose: "#ffd400", accent: "#f8fafc", wings: "#e00606", mode: 4, rough: 0.27, metal: 0.08, coat: 0.78 },
     "mclaren": { primary: "#ff7e00", secondary: "#181d25", nose: "#ff7e00", accent: "#ff7e00", wings: "#191e27", mode: 5, rough: 0.20, metal: 0.12, coat: 0.92 },
     "aston martin": { primary: "#007361", secondary: "#082824", nose: "#007361", accent: "#d4f000", wings: "#09362f", mode: 6, rough: 0.18, metal: 0.32, coat: 0.96 },
     "alpine": { primary: "#0088d6", secondary: "#151922", nose: "#ff5ca2", accent: "#ff5ca2", wings: "#0074b8", mode: 7, rough: 0.22, metal: 0.22, coat: 0.85 },
@@ -1473,31 +1521,66 @@
     return { primary: "#" + base.getHexString(), secondary: sec, nose: "#" + base.getHexString(), accent: acc, wings: sec, mode: 0 };
   }
 
-  function attachLiveryShader(mat, livery, isWing) {
-    const uSec = { value: new THREE.Color(livery.secondary) };
-    const uNose = { value: new THREE.Color(livery.nose) };
-    const uAcc = { value: new THREE.Color(livery.accent) };
+  function raceNumberTexture(number) {
+    if (!/^[0-9]{1,2}$/.test(number)) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 192;
+    const ctx = canvas.getContext("2d");
+    ctx.font = "italic bold 146px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    ctx.lineWidth = 10;
+    ctx.strokeStyle = "#18202a";
+    ctx.fillStyle = "#f5f3ec";
+    ctx.strokeText(number, 126, 105);
+    ctx.fillText(number, 126, 105);
+    const texture = new THREE.CanvasTexture(canvas);
+    setSRGBTexture(texture);
+    return texture;
+  }
+
+  function attachLiveryShader(mat, livery, isWing, numberMap) {
+    const uSec = { value: paintColour(livery.secondary) };
+    const uNose = { value: paintColour(livery.nose) };
+    const uAcc = { value: paintColour(livery.accent) };
     const uMode = { value: livery.mode };
     const uWing = { value: isWing ? 1.0 : 0.0 };
-    mat.customProgramCacheKey = function () { return "gp_f1_livery_2026_v3"; };
+    // Project onto the existing body panels in model space so the ink follows their curvature.
+    const numberProjection = numberMap ? `
+      vec2 numberUV = ax > 0.7
+        ? vec2(-vCarPos.z / 0.28, (1.38 - ax) / 0.42) + 0.5
+        : vec2((ax + 1.15) * sign(vCarPos.z) / 0.50, (ay - 0.56) / 0.32) + 0.5;
+      if ((ax > 0.7 ? ay > 0.25 : az > 0.16) &&
+          all(greaterThanEqual(numberUV, vec2(0.0))) && all(lessThanEqual(numberUV, vec2(1.0)))) {
+        vec4 ink = texture2D(uRaceNumber, numberUV);
+        baseCol = mix(baseCol, ink.rgb, ink.a);
+      }` : "";
+    mat.customProgramCacheKey = () => numberMap ? "gp_livery_number_v4" : "gp_livery_plain_v4";
+    if (numberMap) mat.addEventListener("dispose", function releaseNumber() {
+      mat.removeEventListener("dispose", releaseNumber);
+      numberMap.dispose();
+    });
     mat.onBeforeCompile = function (shader) {
       shader.uniforms.uLiverySec = uSec;
       shader.uniforms.uLiveryNose = uNose;
       shader.uniforms.uLiveryAcc = uAcc;
       shader.uniforms.uLiveryMode = uMode;
       shader.uniforms.uIsWing = uWing;
+      if (numberMap) shader.uniforms.uRaceNumber = { value: numberMap };
       shader.vertexShader = "varying vec3 vCarPos;\n" + shader.vertexShader.replace(
         "#include <begin_vertex>",
         "#include <begin_vertex>\n  vCarPos = position;"
       );
       shader.fragmentShader = (
-        "varying vec3 vCarPos;\n" +
+        "varying vec3 vCarPos;\n" + (numberMap ? "uniform sampler2D uRaceNumber;\n" : "") +
         "uniform vec3 uLiverySec;\nuniform vec3 uLiveryNose;\nuniform vec3 uLiveryAcc;\nuniform float uLiveryMode;\nuniform float uIsWing;\n" +
         shader.fragmentShader.replace(
           "#include <color_fragment>",
           "#include <color_fragment>\n" +
           "  vec3 baseCol = diffuseColor.rgb;\n" +
-          "  vec3 rawCarbon = vec3(0.055, 0.062, 0.075);\n" +
+          "  vec3 rawCarbon = vec3(0.020, 0.023, 0.028);\n" +
           "  float ax = vCarPos.x; float ay = vCarPos.y; float az = abs(vCarPos.z);\n" +
           "  float diag = ax * 0.65 + ay * 1.60;\n" +
           "  float lowerCut = (1.0 - smoothstep(0.18, 0.25, ay)) * smoothstep(0.24, 0.36, az) * (1.0 - smoothstep(0.85, 1.15, ax));\n" +
@@ -1511,8 +1594,8 @@
           "      baseCol = mix(baseCol, uLiveryNose, isFrontWing * 0.88);\n" +
           "      baseCol = mix(baseCol, uLiveryAcc, isRearWing * smoothstep(0.82, 0.89, ay));\n" +
           "    } else if (uLiveryMode > 2.5 && uLiveryMode < 3.5) {\n" +
-          "      baseCol = mix(baseCol, uLiveryNose, isFrontWing * 0.72);\n" +
-          "      baseCol = mix(baseCol, uLiveryAcc, max(isFrontWing, isRearWing) * smoothstep(0.42, 0.50, az));\n" +
+          "      baseCol = mix(baseCol, uLiveryNose, isFrontWing * 0.48);\n" +
+          "      baseCol = mix(baseCol, uLiveryAcc, max(isFrontWing, isRearWing) * (1.0 - smoothstep(0.008, 0.022, abs(az - 0.52))));\n" +
           "    } else if (uLiveryMode > 3.5 && uLiveryMode < 4.5) {\n" +
           "      baseCol = mix(baseCol, uLiverySec, isFrontWing * 0.88);\n" +
           "      baseCol = mix(baseCol, uLiveryAcc, isRearWing * smoothstep(0.80, 0.88, ay));\n" +
@@ -1532,9 +1615,9 @@
           "      baseCol = mix(baseCol, uLiveryAcc, smoothstep(0.44, 0.52, az));\n" +
           "    }\n" +
           "  } else if (uLiveryMode > 0.5 && uLiveryMode < 1.5) {\n" + // Red Bull: sunburst yellow nose & airbox collar + diagonal crimson bull charge
-          "    float noseCone = smoothstep(1.18, 1.38, ax);\n" +
+          "    float noseCone = smoothstep(1.88, 2.04, ax);\n" +
           "    float airboxSun = smoothstep(0.76, 0.83, ay) * smoothstep(-0.35, -0.10, ax) * (1.0 - smoothstep(0.18, 0.34, ax));\n" +
-          "    float bullFin = smoothstep(0.50, 0.59, ay) * smoothstep(-1.90, -1.60, ax) * (1.0 - smoothstep(0.05, 0.25, ax));\n" +
+          "    float bullFin = smoothstep(0.63, 0.72, ay) * smoothstep(0.10, 0.17, az) * smoothstep(-1.90, -1.60, ax) * (1.0 - smoothstep(0.05, 0.25, ax));\n" +
           "    float bullSlash = smoothstep(0.26, 0.36, az) * smoothstep(-0.35, -0.10, diag) * (1.0 - smoothstep(0.72, 0.96, diag)) * smoothstep(0.22, 0.30, ay);\n" +
           "    baseCol = mix(baseCol, rawCarbon, lowerCut * 0.85);\n" +
           "    baseCol = mix(baseCol, uLiveryAcc, max(bullFin, bullSlash));\n" +
@@ -1547,17 +1630,16 @@
           "    baseCol = mix(baseCol, uLiveryAcc, redCrest);\n" +
           "  } else if (uLiveryMode > 2.5 && uLiveryMode < 3.5) {\n" + // Mercedes: brushed silver diagonal nose + obsidian + Petronas teal ribbon
           "    float silverFront = smoothstep(0.72, 1.05, diag) * smoothstep(0.20, 0.28, ay);\n" +
-          "    float tealRibbon = smoothstep(0.24, 0.30, az) * (1.0 - smoothstep(0.42, 0.48, az)) * smoothstep(-1.65, -1.30, ax) * (1.0 - smoothstep(0.85, 1.05, ax)) * smoothstep(0.25, 0.33, ay);\n" +
+          "    float tealRibbon = (1.0 - smoothstep(0.009, 0.021, abs(ay - (0.39 + ax * 0.075)))) * smoothstep(0.25, 0.36, az) * smoothstep(-1.65, -1.30, ax) * (1.0 - smoothstep(0.85, 1.05, ax)) * smoothstep(0.25, 0.33, ay);\n" +
           "    baseCol = mix(baseCol, rawCarbon, lowerCut * 0.9);\n" +
           "    baseCol = mix(baseCol, uLiveryNose, silverFront);\n" +
           "    baseCol = mix(baseCol, uLiveryAcc, tealRibbon);\n" +
-          "  } else if (uLiveryMode > 3.5 && uLiveryMode < 4.5) {\n" + // Ferrari: Rosso Corsa + white & Modena yellow longitudinal racing stripes
+          "  } else if (uLiveryMode > 3.5 && uLiveryMode < 4.5) {\n" + // Ferrari: scarlet nose, white engine cover and dark flank trim
           "    float whiteFin = smoothstep(0.56, 0.64, ay) * smoothstep(-1.75, -1.45, ax) * (1.0 - smoothstep(0.10, 0.28, ax));\n" +
-          "    float yellowLine = smoothstep(0.25, 0.30, az) * (1.0 - smoothstep(0.32, 0.37, az)) * smoothstep(-1.45, -1.15, ax) * (1.0 - smoothstep(1.25, 1.48, ax)) * smoothstep(0.28, 0.36, ay);\n" +
-          "    float noseBand = (1.0 - smoothstep(0.11, 0.17, az)) * smoothstep(0.80, 0.95, ax) * (1.0 - smoothstep(1.52, 1.68, ax)) * smoothstep(0.28, 0.36, ay);\n" +
+          "    float flankTrim = smoothstep(0.25, 0.30, az) * (1.0 - smoothstep(0.32, 0.37, az)) * smoothstep(-1.45, -1.15, ax) * (1.0 - smoothstep(1.25, 1.48, ax)) * smoothstep(0.28, 0.36, ay);\n" +
           "    baseCol = mix(baseCol, rawCarbon, lowerCut * 0.88);\n" +
-          "    baseCol = mix(baseCol, uLiveryAcc, max(whiteFin, noseBand));\n" +
-          "    baseCol = mix(baseCol, uLiveryNose, yellowLine);\n" +
+          "    baseCol = mix(baseCol, uLiveryAcc, whiteFin);\n" +
+          "    baseCol = mix(baseCol, uLiverySec, flankTrim * 0.70);\n" +
           "  } else if (uLiveryMode > 4.5 && uLiveryMode < 5.5) {\n" + // McLaren: Vivid papaya + diagonal exposed carbon sidepod slash
           "    float carbonSlash = (1.0 - smoothstep(0.35, 0.72, diag)) * smoothstep(0.20, 0.32, az);\n" +
           "    baseCol = mix(baseCol, uLiverySec, max(carbonSlash, lowerCut));\n" +
@@ -1594,7 +1676,7 @@
           "    baseCol = mix(baseCol, uLiveryNose, snose);\n" +
           "    baseCol = mix(baseCol, uLiveryAcc, gold);\n" +
           "  }\n" +
-          "  diffuseColor.rgb = baseCol;"
+          numberProjection + "\n  diffuseColor.rgb = baseCol;"
         )
       );
     };
@@ -1647,23 +1729,24 @@
 
   function applyGLBCarToRig(carObj, templateScene, carData, isRef, sharedTextures, sharedGeometries) {
     if (!carObj || !templateScene) return;
-    const mats = carObj.materials;
-    const livery = resolveLivery2026(carData);
-    mats.paintMat.color.set(livery.primary);
-    mats.paintMat.roughness = livery.rough != null ? livery.rough : 0.24;
-    mats.paintMat.metalness = livery.metal != null ? livery.metal : 0.16;
-    if ("clearcoat" in mats.paintMat) mats.paintMat.clearcoat = livery.coat != null ? livery.coat : 0.85;
-    mats.darkPaintMat.color.set(livery.wings);
-    attachLiveryShader(mats.paintMat, livery, false);
-    mats.paintMat.needsUpdate = true;
-    attachLiveryShader(mats.darkPaintMat, livery, true);
-    mats.darkPaintMat.needsUpdate = true;
-
     while (carObj.bodyGroup.children.length) {
       const child = carObj.bodyGroup.children[0];
       carObj.bodyGroup.remove(child);
       disposeTree(child, sharedTextures, sharedGeometries);
     }
+
+    const mats = carObj.materials;
+    mats.tyreStripeMat = sidewallInk(carData);
+    const livery = resolveLivery2026(carData);
+    mats.paintMat.color.copy(paintColour(livery.primary));
+    mats.paintMat.roughness = livery.rough != null ? livery.rough : 0.24;
+    mats.paintMat.metalness = livery.metal != null ? livery.metal : 0.16;
+    if ("clearcoat" in mats.paintMat) mats.paintMat.clearcoat = livery.coat != null ? livery.coat : 0.85;
+    mats.darkPaintMat.color.copy(paintColour(livery.wings));
+    attachLiveryShader(mats.paintMat, livery, false, raceNumberTexture(carData.racing_number));
+    mats.paintMat.needsUpdate = true;
+    attachLiveryShader(mats.darkPaintMat, livery, true);
+    mats.darkPaintMat.needsUpdate = true;
 
     const glb = templateScene.clone(true);
     const ghostMats = [
@@ -1710,7 +1793,7 @@
     const rearTyreGeo = buildTyreGeometry(0.360, 0.222);
     const frontBrowGeo = buildWheelBrowGeometry(0.359);
     const glbRubberMat = new THREE.MeshStandardMaterial({
-      color: 0x0c0e12,
+      color: paintColour("#24262a"),
       roughness: 0.88,
       metalness: 0.02,
       envMapIntensity: 0.16,
@@ -1752,16 +1835,9 @@
       carrier.add(tyreMesh);
 
       const outerSide = isLeft ? -1 : 1;
-      const outerZ = outerSide * (hw * 0.94);
       const faceZ = outerSide * (hw * 0.83);
 
-      // Dual symmetric Pirelli P-Zero sidewall compound arcs (shows crisp rotation while silhouette stays 100% round)
-      [0, Math.PI].forEach(function (baseAng) {
-        const arc = new THREE.Mesh(new THREE.TorusGeometry(wRadius * 0.78, 0.0105, 8, 28, 2.22), mats.tyreStripeMat);
-        arc.position.set(0, 0, outerZ);
-        arc.rotation.z = baseAng;
-        spin.add(arc);
-      });
+      addSidewalls(spin, wRadius, hw, mats.tyreStripeMat);
 
       // Recessed dark wheel barrel + forged 5-spoke alloy rim + machined outer rim lip + center-lock nut
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(wRadius * 0.54, wRadius * 0.54, hw * 1.56, 36), barrelMat);
@@ -1829,11 +1905,11 @@
     glb.add(helmet);
 
     const visor = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.158, 0.158, 0.068, 16, 1, false, -0.75, 1.5),
+      new THREE.SphereGeometry(0.158, 28, 8, Math.PI - 1.18, 2.36, Math.PI * 0.36, Math.PI * 0.19),
       mats.visorMat
     );
-    visor.rotation.y = Math.PI * 0.5;
-    visor.position.set(0.0, 0.68, 0);
+    visor.scale.copy(helmet.scale);
+    visor.position.copy(helmet.position);
     glb.add(visor);
 
     const tCamBadge = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.042, 0.32), mats.tCamMat);
@@ -1849,15 +1925,24 @@
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.25, metalness: 0.88 });
     ghostMats.push(metalMat);
     [-0.45, 0.45].forEach(function (mz) {
-      const mPod = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.048, 0.095), mats.paintMat);
+      const mPod = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), mats.darkPaintMat);
+      mPod.scale.set(0.075, 0.032, 0.058);
       mPod.position.set(0.50, 0.67, mz);
       mPod.castShadow = true;
       glb.add(mPod);
-      const mStem = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.08, 0.018), mats.carbonMat);
-      mStem.position.set(0.49, 0.61, mz * 0.84);
+      const glass = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), metalMat);
+      glass.scale.set(0.008, 0.023, 0.043);
+      glass.position.set(0.442, 0.67, mz);
+      glb.add(glass);
+      const mStem = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.013, 0.12, 10), mats.carbonMat);
+      mStem.rotation.x = Math.sign(mz) * 0.75;
+      mStem.position.set(0.49, 0.62, mz - Math.sign(mz) * 0.045);
       glb.add(mStem);
     });
-    const exhaustPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.048, 0.22, 14), metalMat);
+    const exhaustWall = [[0.043, -0.11], [0.047, -0.10], [0.047, 0.10],
+                         [0.044, 0.11], [0.037, 0.108], [0.036, -0.11]];
+    const exhaustPipe = new THREE.Mesh(new THREE.LatheGeometry(
+      exhaustWall.map(([r, y]) => new THREE.Vector2(r, y)), 32), metalMat);
     exhaustPipe.rotation.z = Math.PI * 0.5;
     exhaustPipe.position.set(-2.52, 0.44, 0);
     glb.add(exhaustPipe);
@@ -2254,6 +2339,7 @@
       rigObj.rig.renderOrder = isGhost ? 4 : 1;
       for (let i = 0; i < rigObj.ghostMats.length; i++) {
         const m = rigObj.ghostMats[i];
+        if (!m) continue;
         m.transparent = isGhost;
         m.opacity = alpha;
         m.depthWrite = true;

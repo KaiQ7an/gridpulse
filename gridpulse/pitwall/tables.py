@@ -118,8 +118,15 @@ def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_u
     head = (f'<div class="pl-q head"><span class="num">Pos</span><span>Driver</span><span class="num">{prefix}1</span>'
             f'<span class="num">{prefix}2</span><span class="num">{prefix}3</span><span class="num">Gap</span>'
             '<span class="num ideal">Ideal lap</span></div>')
-    rows, group = [], ""
+    finals = []
     for r in results.itertuples():
+        own = min((getattr(r, q) for q in ("Q1", "Q2", "Q3") if pd.notna(getattr(r, q))), default=float("nan"))
+        finals.append(r.Q3 if (r.Out == "" and pd.notna(r.Q3)) else (own if r.Out == "" else getattr(r, r.Out)))
+    valid_gaps = [f - pole for f in finals if pd.notna(f) and pd.notna(pole) and f >= pole]
+    max_gap = max([g for g in valid_gaps if g < 4.5] or valid_gaps or [1.0]) or 1.0
+
+    rows, group = [], ""
+    for r, final in zip(results.itertuples(), finals):
         if r.Out != group:
             out_lbl = f"{prefix}{r.Out[1:]}" if r.Out.startswith("Q") else r.Out
             rows.append(f'<div class="pl-qcut">Out in {out_lbl}</div>')
@@ -129,14 +136,16 @@ def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_u
             t = getattr(r, q)
             cls = "num best" if pd.notna(t) and t == best[q] else "num"
             cells.append(f'<span class="{cls}">{lap_time(t) or "<span class=muted>–</span>"}</span>')
-        own = min((getattr(r, q) for q in ("Q1", "Q2", "Q3") if pd.notna(getattr(r, q))), default=float("nan"))
-        if r.Out == "":
-            final = r.Q3 if pd.notna(r.Q3) else own
+        team_col = colors.get(r.Driver, "#94A3B8")
+        if pd.isna(final) or pd.isna(pole):
+            gap_cell = '<span class="num"><span class="muted">–</span></span>'
+        elif final == pole:
+            gap_cell = '<span class="num q-pole-tag">POLE</span>'
         else:
-            final = getattr(r, r.Out)
-        gap = '<span class="muted">–</span>' if pd.isna(final) or pd.isna(pole) else (
-            "Pole" if final == pole else f"+{final - pole:.3f}"
-        )
+            g_val = final - pole
+            pct = min(100.0, max(5.0, (g_val / max_gap) * 100.0))
+            gap_cell = (f'<span class="num q-gap-cell">+{g_val:.3f}'
+                        f'<i class="q-gap-bar" style="width:{pct:.1f}%;background:{html.escape(team_col)}"></i></span>')
         lap = ideal.loc[r.Driver] if r.Driver in getattr(ideal, "index", []) else None
         ideal_html = ""
         if lap is not None and pd.notna(lap["Ideal"]):
@@ -150,12 +159,120 @@ def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_u
         chosen = " selected" if r.Driver in selected else ""
         rows.append(
             f'<{tag}{attrs} class="pl-q{chosen}{" out" if r.Out else ""}"><span class="pos">{pos}</span>'
-            f'<span title="{html.escape(names.get(r.Driver, str(r.Driver)), quote=True)}">{driver_dot(colors.get(r.Driver, "#999"))}'
+            f'<span title="{html.escape(names.get(r.Driver, str(r.Driver)), quote=True)}">{driver_dot(team_col)}'
             f'<b class="name-full">{html.escape(names.get(r.Driver, str(r.Driver)))}</b>'
             f'<b class="name-code">{html.escape(str(r.Driver))}</b></span>'
-            + "".join(cells) + f'<span class="num">{gap}</span><span class="num ideal">{ideal_html}</span></{tag}>'
+            + "".join(cells) + f'{gap_cell}<span class="num ideal">{ideal_html}</span></{tag}>'
         )
     st.html(f'<div class="pl-qwrap"><div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>')
+
+
+_MINI_STATUS = {
+    2051: ("purple", "Session fastest (Purple)"),
+    2049: ("green", "Personal best (Green)"),
+    2048: ("yellow", "Slower than personal best (Yellow)"),
+    2064: ("pit", "Pit lane"),
+}
+
+
+def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors: dict[str, str],
+                           names: dict[str, str] | None = None, *, compare_urls: dict[str, str] | None = None,
+                           selected: tuple = (), sprint: bool = False, positions: dict[str, int] | None = None) -> None:
+    """MultiViewer / Pit-Wall style 20-driver FIA qualifying mini-sector & sector timing matrix."""
+    names = names or {}
+    positions = positions or {}
+    prefix = "SQ" if sprint else "Q"
+    by_drv = ms_df.set_index("Driver") if not ms_df.empty else pd.DataFrame()
+    shown = [d for d in drivers_order if d in getattr(by_drv, "index", [])]
+    if not shown:
+        st.info("Official FIA mini-sector loop data is unavailable for this selection.")
+        return
+
+    sub = by_drv.loc[shown]
+    best_s = {f"S{i}": sub[f"S{i}"].dropna().min() if sub[f"S{i}"].notna().any() else float("nan") for i in (1, 2, 3)}
+    seg_counts = [
+        max((len(sub.at[d, f"Seg{i}"]) for d in shown), default=0)
+        for i in (1, 2, 3)
+    ]
+
+    legend = (
+        '<div class="pl-ms-legend">'
+        '<span class="ms-k">FIA TIMING LOOPS</span>'
+        '<span><i class="ms-led purple"></i>Purple (Session fastest)</span>'
+        '<span><i class="ms-led green"></i>Green (Personal best)</span>'
+        '<span><i class="ms-led yellow"></i>Yellow (Slower)</span>'
+        '<span><i class="ms-led pit"></i>Pit</span>'
+        '</div>'
+    )
+    head_secs = []
+    for i in (1, 2, 3):
+        bs = best_s[f"S{i}"]
+        bs_txt = f'<small>{bs:.3f}s</small>' if pd.notna(bs) else ""
+        n_loops = f'<small class="ms-cnt">{seg_counts[i - 1]} loops</small>' if seg_counts[i - 1] else ""
+        head_secs.append(f'<span class="ms-hsec"><b>Sector {i}</b><span>{bs_txt}{n_loops}</span></span>')
+    head = (
+        '<div class="pl-ms-row head">'
+        '<span class="pos">Pos</span><span>Driver · Lap</span>'
+        + "".join(head_secs)
+        + '</div>'
+    )
+
+    body_rows = []
+    for idx, drv in enumerate(shown, start=1):
+        row = sub.loc[drv]
+        team_col = colors.get(drv, "#94A3B8")
+        pos_val = positions.get(drv, idx)
+        part_raw = str(row["Part"]) if pd.notna(row.get("Part")) and row.get("Part") else ""
+        part_lbl = f"{prefix}{part_raw[1:]}" if part_raw.startswith("Q") else part_raw
+        lap_meta = f"{part_lbl + ' · ' if part_lbl else ''}L{int(row['LapNumber'])}"
+
+        sec_cells = []
+        for i in (1, 2, 3):
+            s_val = row[f"S{i}"]
+            b_val = best_s[f"S{i}"]
+            segs = row[f"Seg{i}"] or ()
+            n_slots = max(seg_counts[i - 1], len(segs), 1)
+            if pd.notna(s_val) and pd.notna(b_val):
+                diff = float(s_val - b_val)
+                is_best = diff <= 0.0005
+                t_cls = "ms-time purple" if is_best else "ms-time"
+                if is_best:
+                    d_html = '<span class="ms-delta purple">FASTEST</span>'
+                else:
+                    tier = "tight" if diff < 0.08 else ("mid" if diff < 0.25 else "slow")
+                    d_html = f'<span class="ms-delta {tier}">+{diff:.3f}</span>'
+                top_html = f'<div class="ms-sec-top"><span class="{t_cls}">{s_val:.3f}</span>{d_html}</div>'
+            else:
+                top_html = '<div class="ms-sec-top"><span class="ms-time muted">–</span></div>'
+
+            leds = []
+            for j in range(n_slots):
+                code = segs[j] if j < len(segs) else None
+                cls, label = _MINI_STATUS.get(code, ("empty", "No loop recorded"))
+                tip = f"{drv} · {lap_meta} · S{i} M{j + 1} · {label}"
+                leds.append(f'<i class="ms-led {cls}" title="{html.escape(tip, quote=True)}"></i>')
+            led_grid = (f'<div class="ms-leds" style="grid-template-columns:repeat({n_slots},minmax(0,1fr))">'
+                        + "".join(leds) + '</div>')
+            sec_cells.append(f'<div class="pl-ms-sec">{top_html}{led_grid}</div>')
+
+        href = (compare_urls or {}).get(drv)
+        tag = "a" if href else "div"
+        full_name = names.get(drv, drv)
+        attrs = (f' href="{html.escape(href, quote=True)}" target="_self"'
+                 f' aria-label="Compare {html.escape(full_name, quote=True)} in 3D duel"') if href else ""
+        chosen = " selected" if drv in selected else ""
+        body_rows.append(
+            f'<{tag}{attrs} class="pl-ms-row{chosen}">'
+            f'<span class="pos">{pos_val}</span>'
+            f'<span class="ms-drv" title="{html.escape(full_name, quote=True)}">'
+            f'<i class="ms-team-bar" style="background:{html.escape(team_col)}"></i>'
+            f'<span class="ms-drv-txt"><b>{html.escape(drv)}</b><small>{html.escape(lap_meta)}</small></span>'
+            f'</span>'
+            + "".join(sec_cells)
+            + f'</{tag}>'
+        )
+
+    st.html(f'<div class="pl-ms-wrap">{legend}{head}<div class="pl-ms-body">{"".join(body_rows)}</div></div>')
 
 
 def team_drivers(drivers, battles, color: str, *, year: int | None = None,

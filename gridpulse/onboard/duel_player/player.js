@@ -241,11 +241,27 @@
     ctx.fill();
     ctx.stroke();
 
+    const rNowFrac = duelMotion.pose(true, curT).fraction;
+    const oNowFrac = duelMotion.pose(false, curT).fraction;
+    const rsNow = rNowFrac * D.lap_m;
+    const minDistNow = Math.min(rNowFrac, oNowFrac) * D.lap_m;
+
     if (wt.length > 1) {
+      ctx.beginPath();
+      wt.forEach(function (p, i) {
+        const pt = toMini(p[0], p[1]);
+        if (i) ctx.lineTo(pt[0], pt[1]);
+        else ctx.moveTo(pt[0], pt[1]);
+      });
+      ctx.strokeStyle = "rgba(226, 232, 240, 0.36)";
+      ctx.lineWidth = 2 * s;
+      ctx.stroke();
+
       if (D.microsectors && D.microsectors.length) {
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         D.microsectors.forEach(function (ms) {
+          if (ms.s1 > minDistNow + 0.5) return; // Only paint completed segments behind both cars
           ctx.beginPath();
           for (let i = ms.i0; i <= ms.i1; i++) {
             const pt = toMini(wt[i][0], wt[i][1]);
@@ -253,19 +269,9 @@
             else ctx.lineTo(pt[0], pt[1]);
           }
           ctx.strokeStyle = segColor(ms.who);
-          ctx.lineWidth = 2.2 * s;
+          ctx.lineWidth = 2.3 * s;
           ctx.stroke();
         });
-      } else {
-        ctx.beginPath();
-        wt.forEach(function (p, i) {
-          const pt = toMini(p[0], p[1]);
-          if (i) ctx.lineTo(pt[0], pt[1]);
-          else ctx.moveTo(pt[0], pt[1]);
-        });
-        ctx.strokeStyle = "rgba(226, 232, 240, 0.78)";
-        ctx.lineWidth = 2 * s;
-        ctx.stroke();
       }
       // Start/finish tick on mini-map
       const sf0 = toMini(wt[0][0], wt[0][1]);
@@ -325,9 +331,9 @@
       ctx.fillText(mc.car.code, lx, ly + 0.5);
     });
 
-    const rsNow = duelMotion.pose(true, curT).fraction * D.lap_m;
+    // Only reveal a corner/straight gain callout once both cars exit that zone (no mid-corner spoiler)
     const activeZ = (D.zones || []).find(function (z) {
-      return rsNow >= z.s0 && rsNow <= z.s1;
+      return minDistNow >= z.s1 - 10 && minDistNow <= z.s1 + 95;
     });
     if (activeZ) {
       const gainStr = activeZ.gain >= 0 ? "+" + activeZ.gain.toFixed(3) + "s time gained" : activeZ.gain.toFixed(3) + "s time lost";
@@ -884,6 +890,7 @@
       }
       if (otEl) otEl.className = "aero-badge ot " + (m && m.ot ? "on" : "off");
     });
+    updateMiniSectorPlayhead();
   }
 
   function drawCarLabels3D(W, H, proj) {
@@ -1009,6 +1016,30 @@
     return { bg: "#16a34a", stroke: "#86efac", fg: "#ffffff", bar: "#22c55e", tag: "PB" };
   }
 
+  const MONO_STACK = 'ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace';
+  let wfCursorEl = null;
+  let miniSecHeadings = [];
+  let miniSplitRefs = [];
+  let miniSecGroups = [];
+  let miniCellRefs = [];
+  let wfBarRefs = [];
+  let hudContextRefs = [];
+
+  function completedLoopsInSector(isRef, secIdx, nLoops, cInfo) {
+    if (!D || !duelMotion || !nLoops) return { done: 0, current: -1 };
+    const tStart = secIdx === 0 ? 0 : (cInfo.cross[secIdx - 1] || 0);
+    const tEnd = cInfo.cross[secIdx];
+    if (tEnd == null || curT <= tStart + 0.0005) return { done: 0, current: -1 };
+    if (curT >= tEnd - 0.0005) return { done: nLoops, current: -1 };
+    const fStart = secIdx === 0 ? 0 : duelMotion.pose(isRef, tStart).fraction;
+    const fEnd = secIdx === 2 ? 1 : duelMotion.pose(isRef, tEnd).fraction;
+    const fNow = duelMotion.pose(isRef, curT).fraction;
+    const span = Math.max(0.01, fEnd - fStart);
+    const prog = Math.max(0, Math.min(0.9999, (fNow - fStart) / span));
+    const done = Math.floor(prog * nLoops);
+    return { done: done, current: done };
+  }
+
   function drawBroadcastTimingOverlay(W, H) {
     if (!D || !overlays) return;
     const s = cvDpr;
@@ -1018,137 +1049,180 @@
     const maxT = D.times[D.times.length - 1] || 1;
     const bothFinished = curT >= Math.max(D.ref.duration || maxT, D.other.duration || maxT) - 0.01;
 
-    // 1. Top-center persistent F1 live gap + progressive S1/S2/S3 sector bar pod
-    const narrow = W < 620 * s;
-    const pw = Math.round(Math.min(264 * s, narrow ? W - 208 * s : W - 28 * s));
-    const ph = Math.round(52 * s);
+    // 1. Top-center architectural Pit-Wall Timing Tower (tug-of-war delta bar + live S1/S2/S3 & FIA mini-sectors)
+    const narrow = W < 640 * s;
+    const pw = Math.round(Math.min(308 * s, narrow ? W - 208 * s : W - 28 * s));
+    const ph = Math.round(62 * s);
     const px = narrow ? Math.round(W - pw - 12 * s) : Math.round((W - pw) * 0.5);
     const py = narrow ? Math.round(38 * s) : Math.round(10 * s);
 
+    const evenGap = Math.abs(g) < 0.005;
+    const refAhead = !evenGap && g > 0;
+    const oCol = segColor("other");
+    const leadCol = evenGap ? "#64748b" : (refAhead ? D.ref.color : oCol);
+
     ctx.save();
-    ctx.fillStyle = "rgba(9, 13, 21, 0.84)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.17)";
+    ctx.fillStyle = "rgba(7, 10, 17, 0.90)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
     ctx.lineWidth = s;
     ctx.beginPath();
-    ctx.roundRect(px, py, pw, ph, 8 * s);
+    ctx.roundRect(px, py, pw, ph, 5 * s);
     ctx.fill();
     ctx.stroke();
 
-    const evenGap = Math.abs(g) < 0.005;
-    const refAhead = !evenGap && g > 0;
-    const leadCol = evenGap ? "#94a3b8" : (refAhead ? D.ref.color : segColor("other"));
-    const leadCode = refAhead ? D.ref.code : D.other.code;
-    const trailCode = refAhead ? D.other.code : D.ref.code;
-
+    // Top 2px leader accent bar
     ctx.fillStyle = leadCol;
     ctx.beginPath();
-    ctx.roundRect(px, py, 3.8 * s, 21 * s, [8 * s, 0, 0, 0]);
+    ctx.roundRect(px, py, pw, 2.2 * s, [5 * s, 5 * s, 0, 0]);
     ctx.fill();
 
-    ctx.fillStyle = "rgba(148, 163, 184, 0.88)";
-    ctx.font = "800 " + Math.round(8 * s) + "px -apple-system,sans-serif";
-    ctx.textAlign = "left";
+    // Row 1: Driver codes + Bi-directional Tug-of-War Delta Gauge + Monospace Live Gap
+    const r1y = py + 12.5 * s;
+    ctx.font = "800 " + Math.round(8.5 * s) + "px " + MONO_STACK;
     ctx.textBaseline = "middle";
-    ctx.fillText(bothFinished ? "FINAL GAP" : "LIVE DELTA", px + 10 * s, py + 11 * s);
+    ctx.textAlign = "left";
+    ctx.fillStyle = D.ref.color;
+    ctx.fillRect(px + 8 * s, r1y - 4.5 * s, 2.5 * s, 9 * s);
+    ctx.fillStyle = refAhead ? "#f8fafc" : "rgba(203, 213, 225, 0.72)";
+    ctx.fillText(D.ref.code, px + 13.5 * s, r1y + 0.5);
+
+    // Tug-of-war gauge bar (+/- 0.45s full deflection)
+    const gx0 = px + 44 * s;
+    const gw = Math.max(46 * s, pw - 148 * s);
+    const gh = 6 * s;
+    const gMid = gx0 + gw * 0.5;
+    ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+    ctx.beginPath();
+    ctx.roundRect(gx0, r1y - gh * 0.5, gw, gh, 2 * s);
+    ctx.fill();
+    if (!evenGap) {
+      const norm = Math.min(1, Math.abs(g) / 0.45);
+      const fillW = Math.max(2 * s, norm * (gw * 0.5 - 1 * s));
+      ctx.fillStyle = leadCol;
+      ctx.beginPath();
+      if (refAhead) {
+        ctx.roundRect(gMid - fillW, r1y - gh * 0.5, fillW, gh, [2 * s, 0, 0, 2 * s]);
+      } else {
+        ctx.roundRect(gMid, r1y - gh * 0.5, fillW, gh, [0, 2 * s, 2 * s, 0]);
+      }
+      ctx.fill();
+    }
+    ctx.fillStyle = "rgba(248, 250, 252, 0.65)";
+    ctx.fillRect(gMid - 0.6 * s, r1y - gh * 0.5 - 1.5 * s, 1.2 * s, gh + 3 * s);
+
+    const oxCode = gx0 + gw + 6 * s;
+    ctx.fillStyle = !evenGap && !refAhead ? "#f8fafc" : "rgba(203, 213, 225, 0.72)";
+    ctx.textAlign = "left";
+    ctx.fillText(D.other.code, oxCode, r1y + 0.5);
+    ctx.fillStyle = oCol;
+    ctx.fillRect(oxCode + 23 * s, r1y - 4.5 * s, 2.5 * s, 9 * s);
 
     ctx.textAlign = "right";
+    ctx.font = "800 " + Math.round(10.5 * s) + "px " + MONO_STACK;
     if (evenGap) {
-      ctx.fillStyle = "#f8fafc";
-      ctx.font = "800 " + Math.round(11 * s) + "px -apple-system,sans-serif";
-      ctx.fillText("EVEN 0.000s", px + pw - 9 * s, py + 11 * s);
+      ctx.fillStyle = "#cbd5e1";
+      ctx.fillText(bothFinished ? "TIED" : "0.000s", px + pw - 8 * s, r1y + 0.5);
     } else {
-      const gapStr = "-" + Math.abs(g).toFixed(3) + "s";
-      const vsStr = " vs " + trailCode;
-      ctx.font = "700 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
-      const vsW = ctx.measureText(vsStr).width;
-      ctx.fillStyle = "rgba(148, 163, 184, 0.85)";
-      ctx.fillText(vsStr, px + pw - 9 * s, py + 11 * s);
-
-      ctx.font = "800 " + Math.round(11.5 * s) + "px -apple-system,sans-serif";
+      const leadCode = refAhead ? D.ref.code : D.other.code;
       ctx.fillStyle = "#4ade80";
-      ctx.fillText(gapStr, px + pw - 9 * s - vsW - 2 * s, py + 11 * s);
-      const gapW = ctx.measureText(gapStr).width;
-
-      ctx.fillStyle = "#f8fafc";
-      ctx.fillText(leadCode, px + pw - 9 * s - vsW - gapW - 7 * s, py + 11 * s);
+      ctx.fillText(leadCode + " -" + Math.abs(g).toFixed(3) + "s", px + pw - 8 * s, r1y + 0.5);
     }
 
     ctx.strokeStyle = "rgba(255, 255, 255, 0.08)";
     ctx.beginPath();
-    ctx.moveTo(px + 8 * s, py + 21 * s);
-    ctx.lineTo(px + pw - 8 * s, py + 21 * s);
+    ctx.moveTo(px + 7 * s, py + 22 * s);
+    ctx.lineTo(px + pw - 7 * s, py + 22 * s);
     ctx.stroke();
 
-    // Two mini sector rows inside the top pod
+    // Sector header micro-labels + dual progressive mini-sector / sector rows
+    const barX0 = px + 44 * s;
+    const availW = pw - 52 * s;
+    const secGap = 5 * s;
+    const segW = (availW - secGap * 2) / 3;
+    ctx.font = "700 " + Math.round(7 * s) + "px -apple-system,sans-serif";
+    ctx.fillStyle = "rgba(148, 163, 184, 0.78)";
+    ctx.textAlign = "left";
+    for (let j = 0; j < 3; j++) {
+      const sx = barX0 + j * (segW + secGap);
+      ctx.fillText("S" + (j + 1), sx, py + 27.5 * s);
+      if (rInfo.cross[j] != null && oInfo.cross[j] != null && curT >= Math.max(rInfo.cross[j], oInfo.cross[j])) {
+        const sd = (rInfo.secs[j] || 0) - (oInfo.secs[j] || 0);
+        if (Math.abs(sd) >= 0.001) {
+          ctx.save();
+          ctx.textAlign = "right";
+          ctx.font = "700 " + Math.round(6.8 * s) + "px " + MONO_STACK;
+          ctx.fillStyle = sd < 0 ? D.ref.color : oCol;
+          ctx.fillText((sd < 0 ? D.ref.code : D.other.code) + " -" + Math.abs(sd).toFixed(2), sx + segW, py + 27.5 * s);
+          ctx.restore();
+        }
+      }
+    }
+
     [
-      { car: D.ref, info: rInfo, col: D.ref.color, ry: py + 24 * s },
-      { car: D.other, info: oInfo, col: segColor("other"), ry: py + 37.5 * s },
+      { car: D.ref, isRef: true, info: rInfo, col: D.ref.color, ry: py + 33 * s },
+      { car: D.other, isRef: false, info: oInfo, col: oCol, ry: py + 47 * s },
     ].forEach(function (row) {
       ctx.fillStyle = row.col;
-      ctx.beginPath();
-      ctx.arc(px + 11 * s, row.ry + 4.5 * s, 2.8 * s, 0, Math.PI * 2);
-      ctx.fill();
-
+      ctx.fillRect(px + 8 * s, row.ry + 0.5 * s, 2.5 * s, 10 * s);
       ctx.fillStyle = "#e2e8f0";
-      ctx.font = "800 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+      ctx.font = "800 " + Math.round(8.2 * s) + "px " + MONO_STACK;
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
-      ctx.fillText(row.car.code, px + 17 * s, row.ry + 5 * s);
-
-      const barX0 = px + 47 * s;
-      const availW = pw - 56 * s;
-      const gapW = 4 * s;
-      const segW = (availW - gapW * 2) / 3;
-      const segH = 8.5 * s;
+      ctx.fillText(row.car.code, px + 13.5 * s, row.ry + 5.8 * s);
 
       for (let j = 0; j < 3; j++) {
-        const sx = barX0 + j * (segW + gapW);
+        const sx = barX0 + j * (segW + secGap);
         const tEnd = row.info.cross[j];
-        const tStart = j === 0 ? 0 : (row.info.cross[j - 1] || 0);
-        ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
-        ctx.beginPath();
-        ctx.roundRect(sx, row.ry + 0.5 * s, segW, segH, 2.5 * s);
-        ctx.fill();
+        const mini = row.car.timing_segments?.[j] || [];
+        const nCells = Math.max(mini.length, 6);
+        const cellGap = 1.2 * s;
+        const cellW = Math.max(1.5 * s, (segW - cellGap * (nCells - 1)) / nCells);
+        const completed = tEnd != null && curT >= tEnd - 0.0005;
+        const loopSt = completedLoopsInSector(row.isRef, j, nCells, row.info);
+        const sw = sectorSwatchStyle(row.info.colors[j]);
 
-        if (tEnd != null && curT >= tEnd) {
-          const sw = sectorSwatchStyle(row.info.colors[j]);
+        if (completed) {
+          const topH = mini.length ? 6.5 * s : 10 * s;
           ctx.fillStyle = sw.bar;
           ctx.beginPath();
-          ctx.roundRect(sx, row.ry + 0.5 * s, segW, segH, 2.5 * s);
+          ctx.roundRect(sx, row.ry + 0.5 * s, segW, topH, 1.8 * s);
           ctx.fill();
-          // OpenF1 publishes final segment colours without individual crossing times.
-          // Reveal this thin timing strip only once the driver's sector is complete.
-          const mini = row.car.timing_segments?.[j] || [];
-          if (mini.length) {
-            const w = segW / mini.length;
-            mini.forEach(function (code, i) {
-              ctx.fillStyle = MINI_STATUS[code]?.[2] || "#64748b";
-              ctx.fillRect(sx + i*w, row.ry + segH + s, Math.max(0.5*s, w - s), 2.5*s);
-            });
-          }
-          if (curT - tEnd < 0.4) {
+          if (curT - tEnd < 0.38) {
             ctx.strokeStyle = "#ffffff";
-            ctx.lineWidth = 1.3 * s;
+            ctx.lineWidth = 1.2 * s;
             ctx.stroke();
             ctx.lineWidth = s;
           }
-          if (row.info.secs[j] != null && segW >= 50 * s) {
-            ctx.fillStyle = row.info.colors[j] === "yellow" ? "#0f172a" : "#ffffff";
-            ctx.font = "800 " + Math.round(7.2 * s) + "px -apple-system,sans-serif";
-            ctx.textAlign = "center";
-            ctx.fillText(row.info.secs[j].toFixed(3), sx + segW * 0.5, row.ry + 5 * s);
+          if (mini.length) {
+            for (let c = 0; c < mini.length; c++) {
+              ctx.fillStyle = MINI_STATUS[mini[c]]?.[2] || "rgba(148,163,184,0.35)";
+              ctx.fillRect(sx + c * (cellW + cellGap), row.ry + 8 * s, cellW, 3 * s);
+            }
           }
-        } else if (tEnd != null && curT > tStart) {
-          const frac = Math.max(0.04, Math.min(0.98, (curT - tStart) / Math.max(0.1, tEnd - tStart)));
-          ctx.fillStyle = "rgba(226, 232, 240, 0.34)";
-          ctx.beginPath();
-          ctx.roundRect(sx, row.ry + 0.5 * s, segW * frac, segH, 2.5 * s);
-          ctx.fill();
+          if (row.info.secs[j] != null && segW >= 54 * s && !mini.length) {
+            ctx.fillStyle = row.info.colors[j] === "yellow" ? "#0f172a" : "#ffffff";
+            ctx.font = "800 " + Math.round(7 * s) + "px " + MONO_STACK;
+            ctx.textAlign = "center";
+            ctx.fillText(row.info.secs[j].toFixed(3), sx + segW * 0.5, row.ry + 5.8 * s);
+          }
+        } else {
+          // Light up each mini-sector cell strictly one-by-one ONLY as the car finishes that loop
+          for (let c = 0; c < nCells; c++) {
+            const cxCell = sx + c * (cellW + cellGap);
+            if (c < loopSt.done) {
+              ctx.fillStyle = mini.length ? (MINI_STATUS[mini[c]]?.[2] || "rgba(226,232,240,0.55)") : "rgba(226, 232, 240, 0.50)";
+            } else if (c === loopSt.current) {
+              ctx.fillStyle = "#f8fafc";
+            } else {
+              ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+            }
+            ctx.fillRect(cxCell, row.ry + 1.5 * s, cellW, 8.5 * s);
+          }
         }
       }
     });
 
-    // 2. F1 TV Broadcast Sector-Complete Split Comparison Popup Card (S1, S2, S3/Finish)
+    // 2. Architectural FOM Broadcast Sector-Complete Split Comparison Table (S1, S2, S3/Finish)
     let activeIdx = -1;
     let tFirst = 0;
     let tSecond = 0;
@@ -1163,7 +1237,7 @@
       if (k < 2 && rInfo.cross[k + 1] != null && oInfo.cross[k + 1] != null) {
         nextTf = Math.min(rInfo.cross[k + 1], oInfo.cross[k + 1]);
       }
-      const we = k === 2 ? maxT + 10 : Math.min(nextTf - 0.25, ts + 4.2);
+      const we = k === 2 ? maxT + 10 : Math.min(nextTf - 0.25, ts + 4.4);
       if (curT >= tf && curT <= we) {
         activeIdx = k;
         tFirst = tf;
@@ -1173,74 +1247,69 @@
     }
 
     if (activeIdx >= 0) {
-      const enterP = Math.min(1, (curT - tFirst) / 0.22);
+      const enterP = Math.min(1, (curT - tFirst) / 0.20);
       const easeIn = 1 - Math.pow(1 - enterP, 3);
-      const fadeOut = activeIdx === 2 ? 1 : Math.min(1, Math.max(0, (winEnd - curT) / 0.42));
+      const fadeOut = activeIdx === 2 ? 1 : Math.min(1, Math.max(0, (winEnd - curT) / 0.40));
       const alpha = easeIn * fadeOut;
 
       if (alpha > 0.02) {
-        const cw = Math.round(Math.min(356 * s, W - 24 * s));
-        const ch = Math.round(80 * s);
+        const cw = Math.round(Math.min(388 * s, W - 24 * s));
+        const ch = Math.round(88 * s);
         const cx = Math.round((W - cw) * 0.5);
-        const baseCy = narrow ? Math.round(Math.max(132 * s, py + ph + 8 * s)) : Math.round(py + ph + 7 * s);
-        const cy = Math.round(baseCy - (1 - easeIn) * 8 * s);
+        const baseCy = narrow ? Math.round(Math.max(134 * s, py + ph + 8 * s)) : Math.round(py + ph + 7 * s);
+        const cy = Math.round(baseCy - (1 - easeIn) * 7 * s);
+        const compact = cw < 355 * s;
 
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = "rgba(8, 12, 20, 0.91)";
+        ctx.fillStyle = "rgba(7, 10, 17, 0.93)";
         const anyPurple = rInfo.colors[activeIdx] === "purple" || oInfo.colors[activeIdx] === "purple";
-        ctx.strokeStyle = anyPurple ? "rgba(192, 132, 252, 0.55)" : "rgba(255, 255, 255, 0.22)";
-        ctx.lineWidth = 1.2 * s;
+        ctx.strokeStyle = anyPurple ? "rgba(192, 132, 252, 0.55)" : "rgba(255, 255, 255, 0.20)";
+        ctx.lineWidth = 1.1 * s;
         ctx.beginPath();
-        ctx.roundRect(cx, cy, cw, ch, 9 * s);
+        ctx.roundRect(cx, cy, cw, ch, 6 * s);
         ctx.fill();
         ctx.stroke();
 
-        // Header strip
-        ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+        // Broadcast header strip
+        ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
         ctx.beginPath();
-        ctx.roundRect(cx, cy, cw, 22 * s, [9 * s, 9 * s, 0, 0]);
+        ctx.roundRect(cx, cy, cw, 22 * s, [6 * s, 6 * s, 0, 0]);
         ctx.fill();
 
         ctx.fillStyle = anyPurple ? "#a855f7" : "#e10600";
-        ctx.beginPath();
-        ctx.roundRect(cx + 9 * s, cy + 5.5 * s, 3.5 * s, 11 * s, 1.5 * s);
-        ctx.fill();
+        ctx.fillRect(cx, cy, 3.5 * s, 22 * s);
 
-        const hdrTitle = activeIdx === 2 ? "SECTOR 3 · LAP FINISH" : ("SECTOR " + (activeIdx + 1) + " SPLIT");
+        const hdrTitle = activeIdx === 2 ? "SECTOR 3 · LAP FINISH" : ("SECTOR " + (activeIdx + 1) + " TIMING SPLIT");
         ctx.fillStyle = "#f8fafc";
-        ctx.font = "800 " + Math.round(9 * s) + "px -apple-system,sans-serif";
+        ctx.font = "800 " + Math.round(8.8 * s) + "px -apple-system,sans-serif";
         ctx.textAlign = "left";
         ctx.textBaseline = "middle";
-        ctx.fillText(hdrTitle, cx + 17 * s, cy + 11.5 * s);
+        ctx.fillText(hdrTitle, cx + 11 * s, cy + 11.5 * s);
 
         const bothCrossed = curT >= tSecond - 0.0005;
         const rCum = rInfo.cross[activeIdx];
         const oCum = oInfo.cross[activeIdx];
         ctx.textAlign = "right";
+        ctx.font = "800 " + Math.round(8.8 * s) + "px " + MONO_STACK;
         if (bothCrossed) {
           const cumDiff = rCum - oCum;
-          let verdict = "SPLIT EVEN 0.000s";
-          let vCol = "#e2e8f0";
-          if (Math.abs(cumDiff) >= 0.001) {
+          if (Math.abs(cumDiff) < 0.001) {
+            ctx.fillStyle = "#e2e8f0";
+            ctx.fillText("SPLIT EVEN 0.000s", cx + cw - 10 * s, cy + 11.5 * s);
+          } else {
             const aheadCode = cumDiff < 0 ? D.ref.code : D.other.code;
-            verdict = aheadCode + " -" + Math.abs(cumDiff).toFixed(3) + "s " + (activeIdx === 2 ? "FASTER" : "AHEAD");
-            vCol = "#4ade80";
+            ctx.fillStyle = "#4ade80";
+            ctx.fillText(aheadCode + " -" + Math.abs(cumDiff).toFixed(3) + "s " + (activeIdx === 2 ? "FASTER" : "AHEAD"), cx + cw - 10 * s, cy + 11.5 * s);
           }
-          ctx.fillStyle = vCol;
-          ctx.font = "800 " + Math.round(9 * s) + "px -apple-system,sans-serif";
-          ctx.fillText(verdict, cx + cw - 10 * s, cy + 11.5 * s);
         } else {
           const firstCar = rCum <= oCum ? D.ref : D.other;
-          const liveTick = "+" + Math.max(0, curT - tFirst).toFixed(2) + "s...";
           ctx.fillStyle = "#fcd34d";
-          ctx.font = "800 " + Math.round(8.8 * s) + "px -apple-system,sans-serif";
-          ctx.fillText(firstCar.code + " IN · " + liveTick, cx + cw - 10 * s, cy + 11.5 * s);
+          ctx.fillText(firstCar.code + " IN · +" + Math.max(0, curT - tFirst).toFixed(2) + "s", cx + cw - 10 * s, cy + 11.5 * s);
         }
 
-        // Two driver comparison rows
         [
-          { car: D.ref, info: rInfo, opp: oInfo, col: D.ref.color, ry: cy + 25 * s },
-          { car: D.other, info: oInfo, opp: rInfo, col: segColor("other"), ry: cy + 52 * s },
+          { car: D.ref, info: rInfo, opp: oInfo, col: D.ref.color, ry: cy + 26 * s },
+          { car: D.other, info: oInfo, opp: rInfo, col: oCol, ry: cy + 56 * s },
         ].forEach(function (row) {
           const tCross = row.info.cross[activeIdx];
           const oppCross = row.opp.cross[activeIdx];
@@ -1249,88 +1318,100 @@
           const crossed = curT >= tCross - 0.0005;
           const status = row.info.colors[activeIdx];
           const sw = sectorSwatchStyle(status);
+          const mini = row.car.timing_segments?.[activeIdx] || [];
 
-          // Team vertical stripe + driver code
+          // Team stripe + driver code
           ctx.fillStyle = row.col;
-          ctx.beginPath();
-          ctx.roundRect(cx + 9 * s, row.ry + 2 * s, 3.5 * s, 20 * s, 1.5 * s);
-          ctx.fill();
-
+          ctx.fillRect(cx + 8 * s, row.ry + 2 * s, 3 * s, 23 * s);
           ctx.fillStyle = "#f8fafc";
-          ctx.font = "800 " + Math.round(10.5 * s) + "px -apple-system,sans-serif";
+          ctx.font = "800 " + Math.round(10 * s) + "px " + MONO_STACK;
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(row.car.code, cx + 17 * s, row.ry + 12 * s);
+          ctx.fillText(row.car.code, cx + 15 * s, row.ry + 13.5 * s);
 
-          // Official F1 Purple / Green / Yellow sector swatch box
-          const compact = cw < 340 * s;
-          const bx = cx + (compact ? 50 * s : 56 * s);
-          const bw = compact ? 96 * s : 114 * s;
-          const bh = 20 * s;
-          const by = row.ry + 2 * s;
+          // Official F1 Purple / Green / Yellow sector swatch + FIA Mini-Sector LED strip beneath it
+          const bx = cx + (compact ? 47 * s : 52 * s);
+          const bw = compact ? 98 * s : 114 * s;
+          const bh = mini.length ? 16.5 * s : 21 * s;
+          const by = row.ry + 1.5 * s;
           if (crossed && secVal != null) {
             ctx.fillStyle = sw.bg;
             ctx.strokeStyle = curT - tCross < 0.35 ? "#ffffff" : sw.stroke;
-            ctx.lineWidth = (curT - tCross < 0.35 ? 1.8 : 1.0) * s;
+            ctx.lineWidth = (curT - tCross < 0.35 ? 1.7 : 0.9) * s;
             ctx.beginPath();
-            ctx.roundRect(bx, by, bw, bh, 4.5 * s);
+            ctx.roundRect(bx, by, bw, bh, 3 * s);
             ctx.fill();
             ctx.stroke();
             ctx.lineWidth = s;
 
             ctx.fillStyle = sw.fg;
-            ctx.font = "800 " + Math.round(7.5 * s) + "px -apple-system,sans-serif";
+            ctx.font = "800 " + Math.round(7 * s) + "px -apple-system,sans-serif";
             ctx.textAlign = "left";
-            ctx.fillText(sw.tag, bx + 7 * s, by + bh * 0.5 + 0.5);
+            ctx.fillText(sw.tag, bx + 6 * s, by + bh * 0.5 + 0.5);
 
-            ctx.font = "800 " + Math.round(10.5 * s) + "px -apple-system,sans-serif";
+            ctx.font = "800 " + Math.round(9.8 * s) + "px " + MONO_STACK;
             ctx.textAlign = "right";
-            ctx.fillText(secVal.toFixed(3) + "s", bx + bw - 7 * s, by + bh * 0.5 + 0.5);
+            ctx.fillText(secVal.toFixed(3) + "s", bx + bw - 6 * s, by + bh * 0.5 + 0.5);
+
+            if (mini.length) {
+              const cg = 1.2 * s;
+              const cwCell = Math.max(1.5 * s, (bw - cg * (mini.length - 1)) / mini.length);
+              for (let c = 0; c < mini.length; c++) {
+                ctx.fillStyle = MINI_STATUS[mini[c]]?.[2] || "rgba(148,163,184,0.35)";
+                ctx.fillRect(bx + c * (cwCell + cg), by + bh + 2 * s, cwCell, 4.2 * s);
+              }
+            }
           } else {
-            ctx.fillStyle = "rgba(30, 41, 59, 0.75)";
+            ctx.fillStyle = "rgba(30, 41, 59, 0.78)";
             ctx.strokeStyle = "rgba(148, 163, 184, 0.28)";
             ctx.beginPath();
-            ctx.roundRect(bx, by, bw, bh, 4.5 * s);
+            ctx.roundRect(bx, row.ry + 3 * s, bw, 20 * s, 3 * s);
             ctx.fill();
             ctx.stroke();
             ctx.fillStyle = "#cbd5e1";
-            ctx.font = "700 " + Math.round(8.5 * s) + "px -apple-system,sans-serif";
+            ctx.font = "700 " + Math.round(8.2 * s) + "px " + MONO_STACK;
             ctx.textAlign = "center";
-            ctx.fillText("RUNNING +" + Math.max(0, curT - tFirst).toFixed(2) + "s", bx + bw * 0.5, by + bh * 0.5 + 0.5);
+            ctx.fillText("+" + Math.max(0, curT - tFirst).toFixed(2) + "s...", bx + bw * 0.5, row.ry + 13.5 * s);
           }
 
-          // Sector delta column (S1/S2/S3 head-to-head)
-          const dxCol = bx + bw + (compact ? 56 * s : 68 * s);
-          ctx.textAlign = "right";
+          // Sector delta column + proportional visual delta bar
+          const dxLeft = bx + bw + (compact ? 8 * s : 12 * s);
+          const dxWidth = compact ? 64 * s : 84 * s;
           if (bothCrossed && secVal != null && oppSec != null) {
             const sDiff = secVal - oppSec;
-            const sLbl = "S" + (activeIdx + 1) + " ";
+            const barMax = dxWidth;
+            const barPct = Math.min(1, Math.abs(sDiff) / 0.30);
+            ctx.fillStyle = "rgba(148, 163, 184, 0.14)";
+            ctx.fillRect(dxLeft, row.ry + 18.5 * s, barMax, 3.5 * s);
+            if (Math.abs(sDiff) >= 0.0005) {
+              ctx.fillStyle = sDiff < 0 ? (status === "purple" ? "#c084fc" : "#22c55e") : "#eab308";
+              ctx.fillRect(dxLeft, row.ry + 18.5 * s, Math.max(2 * s, barMax * barPct), 3.5 * s);
+            }
+            ctx.textAlign = "left";
+            ctx.font = "800 " + Math.round(9 * s) + "px " + MONO_STACK;
             if (Math.abs(sDiff) < 0.0005) {
               ctx.fillStyle = "#cbd5e1";
-              ctx.font = "700 " + Math.round(9 * s) + "px -apple-system,sans-serif";
-              ctx.fillText(sLbl + "0.000s", dxCol, row.ry + 12 * s);
+              ctx.fillText("S" + (activeIdx + 1) + " 0.000s", dxLeft, row.ry + 10.5 * s);
             } else if (sDiff < 0) {
               ctx.fillStyle = status === "purple" ? "#e9d5ff" : "#4ade80";
-              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
-              ctx.fillText(sLbl + sDiff.toFixed(3) + "s", dxCol, row.ry + 12 * s);
+              ctx.fillText("S" + (activeIdx + 1) + " " + sDiff.toFixed(3) + "s", dxLeft, row.ry + 10.5 * s);
             } else {
               ctx.fillStyle = "#fcd34d";
-              ctx.font = "700 " + Math.round(9 * s) + "px -apple-system,sans-serif";
-              ctx.fillText(sLbl + "+" + sDiff.toFixed(3) + "s", dxCol, row.ry + 12 * s);
+              ctx.fillText("S" + (activeIdx + 1) + " +" + sDiff.toFixed(3) + "s", dxLeft, row.ry + 10.5 * s);
             }
           }
 
           // Cumulative split / final lap time column (far right)
           const rxCol = cx + cw - 10 * s;
+          ctx.textAlign = "right";
           if (crossed) {
+            ctx.font = "800 " + Math.round(9.5 * s) + "px " + MONO_STACK;
             if (!bothCrossed || tCross <= oppCross + 0.0005) {
               ctx.fillStyle = "#f8fafc";
-              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
-              ctx.fillText(activeIdx === 2 ? fmt(tCross) : ("Split " + tCross.toFixed(3)), rxCol, row.ry + 12 * s);
+              ctx.fillText(activeIdx === 2 ? fmt(tCross) : tCross.toFixed(3), rxCol, row.ry + 13.5 * s);
             } else {
               ctx.fillStyle = "#fda4af";
-              ctx.font = "800 " + Math.round(9.5 * s) + "px -apple-system,sans-serif";
-              ctx.fillText("+" + (tCross - oppCross).toFixed(3) + "s", rxCol, row.ry + 12 * s);
+              ctx.fillText("+" + (tCross - oppCross).toFixed(3) + "s", rxCol, row.ry + 13.5 * s);
             }
           }
         });
@@ -1559,14 +1640,162 @@
   }
 
   const MINI_STATUS = {
-    2048: ["yellow", "Slower", "#e5b92e"], 2049: ["green", "Personal best", "#19ac73"],
-    2051: ["purple", "Session best", "#ae63e8"], 2064: ["pit", "Pit lane", "#8894a6"],
+    2048: ["yellow", "Slower than PB", "#eab308"],
+    2049: ["green", "Personal best", "#10b981"],
+    2051: ["purple", "Session fastest", "#a855f7"],
+    2064: ["pit", "Pit lane", "#64748b"],
   };
+
+  function updateMiniSectorPlayhead() {
+    if (!D || !duelMotion) return;
+    const rPose = duelMotion.pose(true, curT);
+    const oPose = duelMotion.pose(false, curT);
+    const rFrac = Math.max(0, Math.min(1, rPose.fraction));
+    const oFrac = Math.max(0, Math.min(1, oPose.fraction));
+    const minDist = Math.min(rFrac, oFrac) * (D.lap_m || 1);
+
+    if (wfCursorEl) {
+      wfCursorEl.style.left = (rFrac * 100).toFixed(2) + "%";
+    }
+
+    const rInfo = sectorTimingInfo(D.ref);
+    const oInfo = sectorTimingInfo(D.other);
+    const infos = [rInfo, oInfo];
+
+    // 1. Active sector highlight + progressive reveal of SECTOR 1 / 2 / 3 split headers (zero spoilers!)
+    if (miniSecHeadings.length === 3) {
+      let secNow = 0;
+      if (rInfo.cross[0] != null && curT >= rInfo.cross[0]) secNow = 1;
+      if (rInfo.cross[1] != null && curT >= rInfo.cross[1]) secNow = 2;
+      miniSecHeadings.forEach(function (el, idx) {
+        el.classList.toggle("active-sec", idx === secNow && curT < (rInfo.cross[2] || Infinity));
+      });
+      miniSecGroups.forEach(function (item) {
+        const cCross = infos[item.carIdx].cross;
+        let cSec = 0;
+        if (cCross[0] != null && curT >= cCross[0]) cSec = 1;
+        if (cCross[1] != null && curT >= cCross[1]) cSec = 2;
+        item.el.classList.toggle("active-sec", item.sec === cSec && curT < (cCross[2] || Infinity));
+      });
+    }
+
+    miniSplitRefs.forEach(function (ref) {
+      const rc = rInfo.cross[ref.sec];
+      const oc = oInfo.cross[ref.sec];
+      if (rc == null || oc == null) return;
+      const tFirst = Math.min(rc, oc);
+      const tSecond = Math.max(rc, oc);
+      let nextTxt = "—";
+      let nextCol = "var(--gp-muted)";
+      if (curT >= tSecond - 0.0005) {
+        nextTxt = ref.finalText;
+        nextCol = ref.finalColor;
+      } else if (curT >= tFirst - 0.0005) {
+        nextTxt = (rc <= oc ? D.ref.code : D.other.code) + " IN";
+        nextCol = "#fcd34d";
+      }
+      if (ref.lastTxt !== nextTxt) {
+        ref.el.textContent = nextTxt;
+        ref.el.style.color = nextCol;
+        ref.lastTxt = nextTxt;
+      }
+    });
+
+    // 2. Progressive per-loop reveal of FIA Mini-Sector LEDs
+    miniCellRefs.forEach(function (groupRef) {
+      const isRef = groupRef.carIdx === 0;
+      const st = completedLoopsInSector(isRef, groupRef.sec, groupRef.cells.length, infos[groupRef.carIdx]);
+      groupRef.cells.forEach(function (c, j) {
+        let nextState = "pending";
+        if (j < st.done) {
+          nextState = "done";
+        } else if (j === st.current) {
+          nextState = "current";
+        }
+        if (c.state !== nextState) {
+          c.state = nextState;
+          if (nextState === "done") {
+            c.el.className = "mini-cell " + c.cls;
+            c.el.title = c.doneTitle;
+          } else if (nextState === "current") {
+            c.el.className = "mini-cell pending current";
+            c.el.title = c.pendingTitle + " (in loop)";
+          } else {
+            c.el.className = "mini-cell pending";
+            c.el.title = c.pendingTitle;
+          }
+        }
+      });
+    });
+
+    // 3. Progressive reveal of GPS Pace-Delta Waterfall bars (only behind completed distance!)
+    const bothDone = curT >= Math.max(D.ref.duration || 0, D.other.duration || 0) - 0.005;
+    wfBarRefs.forEach(function (b) {
+      const revealed = bothDone || minDist >= b.s1 - 0.5;
+      if (b.revealed !== revealed) {
+        b.revealed = revealed;
+        if (revealed) {
+          b.fill.style.background = b.doneBg;
+          b.fill.style.top = b.doneTop;
+          b.fill.style.bottom = b.doneBottom;
+          b.fill.style.height = b.doneHeight;
+          b.btn.title = b.doneTitle;
+        } else {
+          b.fill.style.background = "rgba(148, 163, 184, 0.24)";
+          b.fill.style.top = "48%";
+          b.fill.style.bottom = "";
+          b.fill.style.height = "4%";
+          b.btn.title = b.pendingTitle;
+        }
+      }
+    });
+
+    // 4. Progressive reveal of bottom Driver HUD cards' S1 / S2 / S3 chips & final lap time
+    hudContextRefs.forEach(function (hRef, idx) {
+      const car = idx === 0 ? D.ref : D.other;
+      const cInfo = infos[idx];
+      const finished = curT >= (car.duration || Infinity) - 0.0005;
+      const idTxt = finished ? hRef.doneIdentity : hRef.liveIdentity;
+      if (hRef.lastId !== idTxt) {
+        hRef.lastId = idTxt;
+        hRef.identityEl.textContent = idTxt;
+      }
+      hRef.sectors.forEach(function (sObj, j) {
+        const tStart = j === 0 ? 0 : (cInfo.cross[j - 1] || 0);
+        const tEnd = cInfo.cross[j];
+        let mode = "pending";
+        if (tEnd != null && curT >= tEnd - 0.0005) mode = "done";
+        else if (tEnd != null && curT > tStart + 0.0005) mode = "running";
+        if (sObj.lastMode !== mode) {
+          sObj.lastMode = mode;
+          if (mode === "done") {
+            sObj.el.className = "lap-sector" + (sObj.colStatus ? " sec-" + sObj.colStatus : "");
+            sObj.el.textContent = "S" + (j + 1) + " " + sObj.formatted;
+          } else if (mode === "running") {
+            sObj.el.className = "lap-sector sec-running";
+            sObj.el.textContent = "S" + (j + 1) + " ···";
+          } else {
+            sObj.el.className = "lap-sector sec-pending";
+            sObj.el.textContent = "S" + (j + 1) + " —";
+          }
+        }
+      });
+    });
+  }
 
   function renderMiniSectors() {
     const panel = document.getElementById("gp_segments");
     panel.replaceChildren();
-    panel.hidden = !/qualif|shootout/i.test(D.session || "");
+    wfCursorEl = null;
+    miniSecHeadings = [];
+    miniSplitRefs = [];
+    miniSecGroups = [];
+    miniCellRefs = [];
+    wfBarRefs = [];
+    const cars = [D.ref, D.other];
+    const counts = [0, 1, 2].map(i => Math.max(...cars.map(c => (c.timing_segments?.[i] || []).length)));
+    const isQualiLike = /qualif|shootout/i.test(D.session || "");
+    panel.hidden = !(isQualiLike || counts.some(Boolean));
     if (panel.hidden) return;
 
     function element(tag, cls, text) {
@@ -1576,78 +1805,169 @@
       return el;
     }
 
-    const cars = [D.ref, D.other];
-    const counts = [0, 1, 2].map(i => Math.max(...cars.map(c => (c.timing_segments?.[i] || []).length)));
-    panel.append(element("strong", "mini-title", "Mini-sectors"));
+    const headRow = element("div", "mini-head-row");
+    headRow.append(element("strong", "mini-title", "Pit-Wall Mini-Sector Telemetry"));
+
     if (counts.some(Boolean)) {
       const legend = element("div", "mini-legend");
-      legend.append(element("span", "", "OpenF1 · completed laps"));
-      [...Object.values(MINI_STATUS), ["unknown", "Unavailable"]].forEach(([cls, label]) => {
+      legend.append(element("span", "", "Live loop refresh · click any slot to scrub"));
+      [...Object.values(MINI_STATUS)].forEach(([cls, label]) => {
         const key = element("span", "mini-key", label);
         key.prepend(element("i", "mini-cell " + cls));
         legend.append(key);
       });
-      panel.append(legend);
+      headRow.append(legend);
+    }
+    panel.append(headRow);
+
+    const rInfo = sectorTimingInfo(D.ref);
+    if (counts.some(Boolean)) {
       const grid = element("div", "mini-grid");
-      grid.style.gridTemplateColumns = "3em " + counts.map(n => "minmax(0," + Math.max(1,n) + "fr)").join(" ");
+      grid.style.gridTemplateColumns = "3.2em " + counts.map(n => "minmax(0," + Math.max(1, n) + "fr)").join(" ");
       grid.append(element("span", ""));
       counts.forEach((_, i) => {
-        const heading = element("div", "mini-heading", "S" + (i + 1));
+        const heading = element("div", "mini-heading", "Sector " + (i + 1));
         const times = cars.map(car => car.sectors?.[i]);
         if (times.every(t => Number.isFinite(t) && t > 0)) {
-          const milliseconds = Math.round(times[0]*1000) - Math.round(times[1]*1000);
+          const milliseconds = Math.round(times[0] * 1000) - Math.round(times[1] * 1000);
           const winner = milliseconds < 0 ? cars[0] : cars[1];
-          const gap = milliseconds === 0 ? "Even" : winner.code + " −" + (Math.abs(milliseconds)/1000).toFixed(3);
-          heading.append(element("span", "mini-split", gap));
-          heading.title = "Difference in recorded sector times (seconds)";
+          const finalText = milliseconds === 0 ? "Even" : winner.code + " −" + (Math.abs(milliseconds) / 1000).toFixed(3) + "s";
+          const finalColor = milliseconds === 0 ? "var(--gp-ink)" : (milliseconds < 0 ? cars[0].color : segColor("other"));
+          const sp = element("span", "mini-split", "—");
+          sp.style.color = "var(--gp-muted)";
+          heading.append(sp);
+          miniSplitRefs.push({ sec: i, el: sp, finalText: finalText, finalColor: finalColor, lastTxt: "" });
         }
+        miniSecHeadings.push(heading);
         grid.append(heading);
       });
-      cars.forEach(car => {
+      cars.forEach((car, carIdx) => {
         const driver = element("b", "mini-driver", car.code);
-        driver.style.borderColor = car.color;
+        driver.style.borderColor = carIdx === 0 ? car.color : segColor("other");
         grid.append(driver);
+        const cInfo = sectorTimingInfo(car);
         counts.forEach((n, i) => {
           const group = element("div", "mini-group");
           const values = car.timing_segments?.[i] || [];
           group.style.gridTemplateColumns = "repeat(" + Math.max(n, 1) + ",minmax(0,1fr))";
+          const tStart = i === 0 ? 0 : (cInfo.cross[i - 1] || rInfo.cross[i - 1] || 0);
+          const tEnd = cInfo.cross[i] || rInfo.cross[i] || (tStart + 25);
+          const cellList = [];
           values.forEach((code, j) => {
             const [cls, label] = MINI_STATUS[code] || ["unknown", "Unavailable"];
-            const cell = element("i", "mini-cell " + cls);
-            cell.title = car.code + " · S" + (i + 1) + " · " + (j + 1) + " · " + label;
+            const cell = element("button", "mini-cell pending");
+            cell.type = "button";
+            const pendingTitle = car.code + " · S" + (i + 1) + " Loop " + (j + 1) + " · Pending (click to jump)";
+            const doneTitle = car.code + " · S" + (i + 1) + " Loop " + (j + 1) + " · " + label;
+            cell.title = pendingTitle;
+            const jumpT = tStart + ((j + 1) / Math.max(1, values.length)) * Math.max(0.5, tEnd - tStart);
+            cell.onclick = function () {
+              curT = Math.max(0, jumpT);
+              snapCamera(curT);
+              renderFrame(0.016, true);
+            };
+            cellList.push({ el: cell, code: code, cls: cls, pendingTitle: pendingTitle, doneTitle: doneTitle, state: "pending" });
             group.append(cell);
           });
           if (!values.length) group.append(element("span", "mini-missing", "—"));
-          group.setAttribute("role", "img");
-          group.setAttribute("aria-label", car.code + " S" + (i+1) + ": " +
-            (values.map(code => MINI_STATUS[code]?.[1] || "Unavailable").join(", ") || "Unavailable"));
+          group.setAttribute("role", "group");
+          miniCellRefs.push({ carIdx: carIdx, sec: i, cells: cellList });
+          miniSecGroups.push({ el: group, sec: i, carIdx: carIdx });
           grid.append(group);
         });
       });
       panel.append(grid);
     }
+
     const segments = D.microsectors || [];
     if (segments.length) {
-      panel.append(element("div", "mini-legend", "GPS comparison · " + segments.length +
-        " equal distances · driver colour shows who gained · select to replay"));
+      const wfWrap = element("div", "mini-wf-wrap");
+      const maxGain = Math.max(0.025, ...segments.map(ms => Math.abs(ms.gain || 0)));
+      const wfHead = element("div", "mini-wf-head");
+      wfHead.append(element("span", "", "Live GPS pace-delta waterfall (" + segments.length + " track segments · reveals as cars pass)"));
+      const wfSides = element("span", "mini-wf-sides");
+      const upTag = element("span", "", "▲ " + D.ref.code + " faster");
+      upTag.style.color = D.ref.color;
+      const dnTag = element("span", "", "▼ " + D.other.code + " faster");
+      dnTag.style.color = segColor("other");
+      wfSides.append(upTag, dnTag);
+      wfHead.append(wfSides);
+      wfWrap.append(wfHead);
+
       const strip = element("div", "mini-strip");
+      strip.append(element("div", "mini-wf-zero"));
+
+      [0, 1].forEach(function (si) {
+        if (rInfo.cross[si] != null) {
+          const sDist = duelMotion.pose(true, rInfo.cross[si]).fraction;
+          if (sDist > 0.05 && sDist < 0.95) {
+            const sLine = element("div", "mini-wf-sec-line");
+            sLine.style.left = (sDist * 100).toFixed(2) + "%";
+            strip.append(sLine);
+          }
+        }
+      });
+
+      wfCursorEl = element("div", "mini-wf-cursor");
+      strip.append(wfCursorEl);
+
       segments.forEach((ms, i) => {
         const button = element("button", "mini-jump");
         button.type = "button";
-        button.style.background = segColor(ms.who);
-        const faster = ms.who === "even" ? "Even within 0.004 s" : D[ms.who].code + " faster by " + Math.abs(ms.gain).toFixed(3) + " s";
-        button.title = "M" + (i + 1) + " · " + ms.s0 + "–" + ms.s1 + " m · " + faster;
-        button.setAttribute("aria-label", button.title);
+        const fill = element("span", "mini-bar-fill");
+        fill.style.background = "rgba(148, 163, 184, 0.24)";
+        fill.style.top = "48%";
+        fill.style.height = "4%";
+        const gVal = ms.gain || 0;
+        const hPct = Math.max(7, Math.min(48, (Math.abs(gVal) / maxGain) * 48));
+        let doneBg = "rgba(148,163,184,0.45)";
+        let doneTop = "47%";
+        let doneBottom = "";
+        let doneHeight = "6%";
+        if (!(ms.who === "even" || Math.abs(gVal) < 0.002)) {
+          if (ms.who === "ref") {
+            doneBg = D.ref.color;
+            doneTop = "";
+            doneBottom = "50%";
+            doneHeight = hPct.toFixed(1) + "%";
+          } else {
+            doneBg = segColor("other");
+            doneTop = "50%";
+            doneBottom = "";
+            doneHeight = hPct.toFixed(1) + "%";
+          }
+        }
+        button.append(fill);
+        const faster = ms.who === "even" ? "Even within 4 ms" : D[ms.who].code + " −" + Math.round(Math.abs(gVal) * 1000) + " ms (" + Math.abs(gVal).toFixed(3) + " s)";
+        const pendingTitle = "M" + (i + 1) + " · " + ms.s0 + "–" + ms.s1 + " m · Pending (click to jump)";
+        const doneTitle = "M" + (i + 1) + " · " + ms.s0 + "–" + ms.s1 + " m · " + faster;
+        button.title = pendingTitle;
         button.onclick = function () {
-          curT = ms.ref_start;
-          renderFrame(0, true);
+          curT = timeForDistanceSimple(ms.s1);
+          snapCamera(curT);
+          renderFrame(0.016, true);
         };
+        wfBarRefs.push({
+          s1: ms.s1, btn: button, fill: fill, revealed: false,
+          doneBg: doneBg, doneTop: doneTop, doneBottom: doneBottom, doneHeight: doneHeight,
+          pendingTitle: pendingTitle, doneTitle: doneTitle,
+        });
         strip.append(button);
       });
-      panel.append(strip);
+      wfWrap.append(strip);
+      panel.append(wfWrap);
     } else if (!counts.some(Boolean)) {
       panel.append(element("div", "mini-legend", "Mini-sector timing unavailable for these laps."));
     }
+  }
+
+  function timeForDistanceSimple(targetM) {
+    if (!D || !D.ref || !D.ref.s || !D.times || !D.times.length) return 0;
+    const arr = D.ref.s;
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] >= targetM) return D.times[i];
+    }
+    return D.times[D.times.length - 1] || 0;
   }
 
   function setDuelData(duel, dark) {
@@ -1689,6 +2009,7 @@
       const baseNote = D.weather_note || "Wet track conditions";
       wetEl.title = is2026Plus ? baseNote + " · Straight Mode (SM) disabled" : baseNote;
     }
+    hudContextRefs = [];
     [D.ref, D.other].forEach(function (car, i) {
       document.getElementById("gp_dot" + i).style.background = car.color;
       const tyreEl = document.getElementById("gp_tyre" + i);
@@ -1699,26 +2020,41 @@
       const identity = document.createElement("div");
       identity.className = "lap-identity";
       const hasLapInLabel = /\bL\d+\b/.test(car.label || "");
-      const idParts = [];
-      if (car.part) idParts.push(car.part);
-      if (!hasLapInLabel && car.lap_number != null) idParts.push("L" + car.lap_number);
-      idParts.push(fmt(car.duration));
-      identity.textContent = idParts.join(" · ");
+      const baseIdParts = [];
+      if (car.part) baseIdParts.push(car.part);
+      if (!hasLapInLabel && car.lap_number != null) baseIdParts.push("L" + car.lap_number);
+      const liveIdentity = baseIdParts.concat(["Running"]).join(" · ");
+      const doneIdentity = baseIdParts.concat([fmt(car.duration)]).join(" · ");
+      identity.textContent = liveIdentity;
       context.replaceChildren(identity);
+      const secObjs = [];
       if (car.sectors) {
         const sInfo = sectorTimingInfo(car);
         const sectors = document.createElement("div");
         sectors.className = "lap-sectors";
         car.sectors.forEach(function (value, j) {
           const sector = document.createElement("span");
-          const colStatus = sInfo.colors[j];
-          sector.className = "lap-sector" + (colStatus ? " sec-" + colStatus : "");
-          sector.textContent = "S" + (j + 1) + " " + (value == null ? "—" : value.toFixed(3));
+          sector.className = "lap-sector sec-pending";
+          sector.textContent = "S" + (j + 1) + " —";
+          secObjs.push({
+            el: sector,
+            colStatus: sInfo.colors[j],
+            formatted: value == null ? "—" : value.toFixed(3),
+            lastMode: "",
+          });
           sectors.appendChild(sector);
         });
         context.appendChild(sectors);
       }
+      hudContextRefs.push({
+        identityEl: identity,
+        liveIdentity: liveIdentity,
+        doneIdentity: doneIdentity,
+        lastId: "",
+        sectors: secObjs,
+      });
     });
+    updateMiniSectorPlayhead();
 
     function syncTcamButton() {
       if (!tcamCarBtn || !D) return;
@@ -1755,10 +2091,9 @@
       }
       const zones = (D.zones || []).slice(0, 5);
       zones.forEach(function (z) {
-        const tm = Math.max(0, timeForDistance(z.s0 || 0) - 1.0);
+        const tm = Math.max(0, timeForDistance(z.s0 || 0) - 0.8);
         const tag = z.type ? z.type.replace(/corner/i, "").trim() : "Zone";
-        const delta = z.gain != null ? " " + (z.gain >= 0 ? "+" : "") + z.gain.toFixed(2) + "s" : "";
-        targets.push({ label: tag + delta, t: Math.min(maxT, tm), title: (z.type || "") + " (" + D.ref.code + delta + ")" });
+        targets.push({ label: tag, t: Math.min(maxT, tm), title: "Jump to " + (z.type || "key zone") });
       });
       if (!zones.length && D.corners && D.corners.length) {
         const step = Math.max(1, Math.floor(D.corners.length / 5));

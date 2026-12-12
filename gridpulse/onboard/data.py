@@ -46,6 +46,7 @@ class DriverLap:
     telemetry: pd.DataFrame
     team_color: str = FALLBACK_TEAM_COLOR
     timing_segments: tuple = ()
+    racing_number: str | None = None
 
 
 @dataclass
@@ -121,6 +122,7 @@ def fastest_lap(session, driver: str, lap_number: int | None = None) -> DriverLa
         telemetry=pd.DataFrame(tel[["Time", "Distance", "Speed", "Throttle", "Brake", "nGear", "DRS", "X", "Y",
                                     *(["Z"] if "Z" in tel else [])]]),
         team_color=team_color(color),
+        racing_number=str(lap["DriverNumber"]) if pd.notna(lap.get("DriverNumber")) else None,
     )
 
 
@@ -175,7 +177,9 @@ class FastF1Weekend:
     def compare(self, ref: str, other: str, ref_lap: int | None = None,
                 other_lap: int | None = None) -> OnboardData:
         try:
-            return compare(self.session, ref, other, ref_lap, other_lap)
+            out = compare(self.session, ref, other, ref_lap, other_lap)
+            self._enrich_timing_segments(out)
+            return out
         except (KeyError, DataNotLoadedError):
             if ref_lap is not None or other_lap is not None:
                 raise ValueError("The archive has no telemetry for one of the selected laps. Choose another lap.") from None
@@ -186,6 +190,34 @@ class FastF1Weekend:
             if self._openf1 is None:
                 self._openf1 = OpenF1Weekend(*self._where)
             return self._openf1.compare(ref, other)
+
+    def _enrich_timing_segments(self, out: OnboardData) -> None:
+        year = self._where[0] if getattr(self, "_where", None) else 0
+        if year < openf1.FIRST_SEASON or snapshots.offline():
+            return
+        if out.ref.timing_segments and out.other.timing_segments:
+            return
+        try:
+            if self._openf1 is None:
+                self._openf1 = OpenF1Weekend(*self._where)
+            laps = self._openf1.laps
+            for dl in (out.ref, out.other):
+                if dl.timing_segments:
+                    continue
+                mine = laps[laps["name_acronym"] == dl.driver]
+                hit = mine[mine["lap_number"] == dl.lap_number]
+                if hit.empty:
+                    dur = dl.lap_time.total_seconds()
+                    hit = mine[(mine["lap_duration"] - dur).abs() < 0.005]
+                if not hit.empty:
+                    row = hit.iloc[0]
+                    dl.timing_segments = tuple(
+                        tuple(int(v) if pd.notna(v) else None for v in values)
+                        if isinstance(values, (tuple, list)) else ()
+                        for values in (row.get(f"segments_sector_{i}") for i in (1, 2, 3))
+                    )
+        except Exception:
+            return
 
     def session_laps_df(self) -> pd.DataFrame | None:
         return getattr(self.session, "laps", None)
@@ -285,6 +317,7 @@ class OpenF1Weekend:
                 self.session["session_key"], int(lap["driver_number"]), lap["date_start"], float(lap["lap_duration"])
             ),
             team_color=team_color(lap.get("team_colour")),
+            racing_number=str(int(lap["driver_number"])),
             timing_segments=tuple(
                 tuple(int(v) if pd.notna(v) else None for v in values)
                 if isinstance(values, (tuple, list)) else ()
