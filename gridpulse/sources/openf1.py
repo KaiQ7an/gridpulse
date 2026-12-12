@@ -11,7 +11,10 @@ import hashlib
 import json
 import os
 import re
+import threading
 import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -25,8 +28,34 @@ FIRST_SEASON = 2023  # OpenF1 has data from the 2023 season on
 HEADERS = {"User-Agent": "GridPulse/0.1 (+https://github.com/KaiQ7an/gridpulse)"}
 CACHE = CACHE_DIR / "openf1"
 _last_call = 0.0
+_RATE_LOCK = threading.Lock()
+MIN_INTERVAL = 0.35  # seconds between request starts: OpenF1's public limit is 3 requests a second
 _DEFAULT_GET = requests.get
 _HTTP = requests.Session()
+
+
+def _reserve_slot() -> None:
+    """Wait for this thread's turn, so concurrent requests still *start* at most 3 a second."""
+    global _last_call
+    with _RATE_LOCK:
+        start = max(time.monotonic(), _last_call + MIN_INTERVAL)
+        _last_call = start
+    wait = start - time.monotonic()
+    if wait > 0:
+        time.sleep(wait)
+
+
+def parallel[T](*calls: Callable[[], T]) -> list[T]:
+    """Run independent fetches concurrently (results in call order; the first error is raised).
+
+    Requests overlap in flight while `get` keeps their start times spaced, so a page that needs
+    four OpenF1 answers waits for roughly one round trip instead of four.
+    """
+    if len(calls) <= 1:
+        return [call() for call in calls]
+    with ThreadPoolExecutor(max_workers=min(len(calls), 4)) as pool:
+        futures = [pool.submit(call) for call in calls]
+        return [future.result() for future in futures]
 
 
 def _http_get(url: str, **kwargs):
@@ -46,7 +75,6 @@ def request_headers(api_key: str | None = None) -> dict[str, str]:
 
 def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str | None = None, **params) -> list[dict]:
     """GET an OpenF1 endpoint, politely rate-limited, cached on disk (`refresh` skips the cached copy)."""
-    global _last_call
     key = hashlib.sha1(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()[:16]
     path = CACHE / endpoint / f"{key}.json"
     if cache and not refresh and path.exists():
@@ -54,10 +82,7 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str |
 
     headers = request_headers(api_key)
     for attempt in range(6):
-        wait = 0.35 - (time.monotonic() - _last_call)
-        if wait > 0:
-            time.sleep(wait)
-        _last_call = time.monotonic()
+        _reserve_slot()
         try:
             resp = _http_get(API + endpoint, params=params, headers=headers, timeout=30)
         except requests.RequestException as exc:
@@ -72,7 +97,10 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str |
         data = resp.json()
         if cache and data:  # an empty answer may just mean "not published yet": ask again next time
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data))
+            # Write then rename, so a concurrent reader never sees half a file.
+            tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(data))
+            tmp.replace(path)
         return data
     raise OpenF1Error(f"OpenF1 {endpoint} kept rate-limiting us; try again in a minute")
 
@@ -456,18 +484,19 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
                              + pit_fetched + rc_fetched + wx_fetched + radio_fetched + pos_fetched),
         }
     else:
-        meeting = (get("meetings", api_key=api_key, meeting_key=session["meeting_key"]) or [{}])[0]
-        drivers = pd.DataFrame(get("drivers", api_key=api_key, session_key=sk)).drop_duplicates("driver_number")
-        laps = pd.DataFrame(get("laps", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
+        def fetch(endpoint: str, dynamic: bool = True):
+            kw = {"cache": cache_dynamic, "refresh": refresh} if dynamic else {}
+            return lambda: get(endpoint, api_key=api_key, session_key=sk, **kw)
+
+        meetings, driver_rows, *rows = parallel(
+            lambda: get("meetings", api_key=api_key, meeting_key=session["meeting_key"]),
+            fetch("drivers", dynamic=False), fetch("laps"), fetch("stints"), fetch("pit"),
+            fetch("session_result"), fetch("race_control"), fetch("weather"), fetch("team_radio"), fetch("position"))
+        meeting = (meetings or [{}])[0]
+        drivers = pd.DataFrame(driver_rows).drop_duplicates("driver_number")
+        laps, stints, pits, result, rc, weather, radio, position = map(pd.DataFrame, rows)
         if laps.empty:
             raise OpenF1Error("OpenF1 has no lap data for this race yet")
-        stints = pd.DataFrame(get("stints", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        pits = pd.DataFrame(get("pit", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        result = pd.DataFrame(get("session_result", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        rc = pd.DataFrame(get("race_control", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        weather = pd.DataFrame(get("weather", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        radio = pd.DataFrame(get("team_radio", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
-        position = pd.DataFrame(get("position", cache=cache_dynamic, refresh=refresh, api_key=api_key, session_key=sk))
 
     abbr = dict(zip(drivers["driver_number"], drivers["name_acronym"]))
     team = dict(zip(drivers["driver_number"], drivers["team_name"]))
@@ -757,15 +786,18 @@ def weekend_session(year: int, race_date_utc, kind: str) -> dict:
 
 def session_laps(session_key: int) -> pd.DataFrame:
     """Timed laps of a session with driver code and team."""
-    drivers = pd.DataFrame(get("drivers", session_key=session_key)).drop_duplicates("driver_number")
-    laps = pd.DataFrame(get("laps", session_key=session_key))
+    drivers, laps, messages = parallel(lambda: get("drivers", session_key=session_key),
+                                       lambda: get("laps", session_key=session_key),
+                                       lambda: get("race_control", session_key=session_key))
+    drivers = pd.DataFrame(drivers).drop_duplicates("driver_number")
+    laps = pd.DataFrame(laps)
     if laps.empty:
         raise OpenF1Error("OpenF1 has no laps for this session")
     if "team_colour" not in drivers:
         drivers["team_colour"] = None
     laps = laps.merge(drivers[[c for c in ["driver_number", "name_acronym", "team_name", "team_colour", "full_name"] if c in drivers]],
                       on="driver_number", how="left")
-    laps["Deleted"] = deleted_lap_mask(laps, pd.DataFrame(get("race_control", session_key=session_key)))
+    laps["Deleted"] = deleted_lap_mask(laps, pd.DataFrame(messages))
     return laps[laps["lap_duration"].notna() & ~laps["is_pit_out_lap"].fillna(False).astype(bool) & ~laps["Deleted"]]
 
 
@@ -778,8 +810,8 @@ def lap_telemetry(session_key: int, driver_number: int, start, duration_s: float
         "date>": (t0 - pd.Timedelta(seconds=1)).isoformat(),
         "date<": (t0 + pd.Timedelta(seconds=duration_s + 1)).isoformat(),
     }
-    car = pd.DataFrame(get("car_data", **window))
-    loc = pd.DataFrame(get("location", **window))
+    car, loc = parallel(lambda: get("car_data", **window), lambda: get("location", **window))
+    car, loc = pd.DataFrame(car), pd.DataFrame(loc)
     if car.empty or loc.empty:
         raise OpenF1Error("OpenF1 has no car telemetry for this lap")
     car["t"] = _utc(car["date"])

@@ -257,8 +257,9 @@ class OpenF1Weekend:
         event = fastf1.get_event_schedule(year, include_testing=False).get_event_by_round(round_number)
         self.year = year
         self.session = openf1.weekend_session(year, event["Session5DateUtc"], kind)
-        self.laps = openf1.session_laps(self.session["session_key"])
-        self.stints = pd.DataFrame(openf1.get("stints", session_key=self.session["session_key"]))
+        sk = self.session["session_key"]
+        self.laps, stints = openf1.parallel(lambda: openf1.session_laps(sk), lambda: openf1.get("stints", session_key=sk))
+        self.stints = pd.DataFrame(stints)
         self.name = f"{year} {event['EventName']}"
         self.session_name = openf1.ONBOARD_SESSION_NAMES[kind]
         self.source = "OpenF1"
@@ -327,8 +328,9 @@ class OpenF1Weekend:
 
     def compare(self, ref: str, other: str, ref_lap: int | None = None,
                 other_lap: int | None = None) -> OnboardData:
-        ref_lap, other_lap = self.lap(ref, ref_lap), self.lap(other, other_lap)
-        corners, rotation = openf1.circuit_info(self.session["circuit_key"], self.year)
+        ref_lap, other_lap, (corners, rotation) = openf1.parallel(
+            lambda: self.lap(ref, ref_lap), lambda: self.lap(other, other_lap),
+            lambda: openf1.circuit_info(self.session["circuit_key"], self.year))
         if comparison_issues(ref_lap.telemetry) or comparison_issues(other_lap.telemetry):
             corners = corners.iloc[:0].assign(Distance=pd.Series(dtype=float))
         else:
