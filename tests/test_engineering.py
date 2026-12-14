@@ -185,6 +185,7 @@ def test_load_quali_minisectors_and_duel_delta_chart(monkeypatch, tmp_path):
         if endpoint == "laps":
             return [
                 {"driver_number": 6, "lap_number": 11, "lap_duration": 84.0,
+                 "date_start": "2026-12-05T14:55:00Z",
                  "duration_sector_1": 17.1, "duration_sector_2": 36.0, "duration_sector_3": 30.9,
                  "segments_sector_1": [2049, 2051, 2049],
                  "segments_sector_2": [2049, 2051, 2049, 2049],
@@ -210,6 +211,8 @@ def test_load_quali_minisectors_and_duel_delta_chart(monkeypatch, tmp_path):
     )
     ms = load_quali_minisectors(q, "Q", stage="Q3")
     assert list(ms["Driver"]) == ["HAD", "ANT"]
+    assert ms.at[0, "LapStartUTC"] == "14:55:00"
+    assert pd.isna(ms.at[1, "LapStartUTC"])
     assert int(ms.loc[ms["Driver"] == "HAD", "PurpleCount"].iloc[0]) == 4
     assert int(ms.loc[ms["Driver"] == "ANT", "PurpleCount"].iloc[0]) == 1
 

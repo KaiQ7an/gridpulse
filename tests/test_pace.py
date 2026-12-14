@@ -4,7 +4,9 @@ import pytest
 from gridpulse.stints.pace import (
     MIN_LAPS_FOR_FIT,
     add_fuel_corrected_time,
+    add_track_corrected_time,
     add_trend_corrected_time,
+    separate_track_evolution,
     stint_degradation,
 )
 
@@ -55,3 +57,80 @@ def test_trend_correction_recovers_wear_under_strong_track_evolution():
                                   time_col="LapTimeTrendCorr")
     assert fuel_only.iloc[0]["DegPerLap"] < 0.05  # understates wear without track evolution
     assert trend_adj.iloc[0]["DegPerLap"] == pytest.approx(0.08, abs=1e-3)
+
+
+def test_separate_track_evolution_recovers_nonlinear_rubbering_in_and_wear():
+    # Six cars with staggered pit stops (laps 12..22), Medium -> Hard.
+    # True wear: Medium +0.090 s/lap, Hard +0.045 s/lap.
+    # True lap state: -0.060 s/lap fuel burn PLUS rapid early green-track rubbering-in (-0.055 s/lap extra).
+    rows = []
+    stop_laps = [12, 14, 16, 18, 20, 22]
+    for idx, stop in enumerate(stop_laps):
+        drv = f"D{idx}"
+        base = 82.0 + 0.25 * idx
+        for lap in range(2, 39):
+            if lap == stop or lap == stop + 1:
+                continue  # in/out laps dropped by clean_race_laps
+            stint = 1 if lap < stop else 2
+            cmp_name = "MEDIUM" if stint == 1 else "HARD"
+            offset = 0.0 if cmp_name == "MEDIUM" else 0.35
+            age = (lap - 1) if stint == 1 else (lap - stop)
+            wear = 0.090 if cmp_name == "MEDIUM" else 0.045
+            # Non-linear early track evolution + linear fuel burn:
+            track_and_fuel = -0.105 * lap + 1.4 * (0.85 ** lap)
+            rows.append(
+                {
+                    "Driver": drv,
+                    "Team": f"T{idx // 2}",
+                    "LapNumber": lap,
+                    "Stint": stint,
+                    "Compound": cmp_name,
+                    "TyreLife": float(age),
+                    "LapTime": base + offset + wear * age + track_and_fuel,
+                }
+            )
+    clean = pd.DataFrame(rows)
+    fit = separate_track_evolution(clean, fuel_effect=0.06, validate=True)
+    assert fit.identifiable
+    assert fit.compound_wear["MEDIUM"] == pytest.approx(0.090, abs=0.004)
+    assert fit.compound_wear["HARD"] == pytest.approx(0.045, abs=0.004)
+    assert fit.track_evolution < -0.035  # detects strong rubbering-in beyond 0.060 fuel burn
+    assert fit.overlapping_laps >= 20
+    assert fit.cv_rmse_separated is not None and fit.cv_rmse_fuel_only is not None
+    assert fit.cv_rmse_separated < fit.cv_rmse_fuel_only * 0.5
+
+    # Track-corrected per-stint slopes recover pure wear even on early green-track stints!
+    corr = add_track_corrected_time(clean, fit, total_laps=40)
+    stint_deg = stint_degradation(corr, time_col="LapTimeTrackCorr")
+    med_slopes = stint_deg[stint_deg["Compound"] == "MEDIUM"]["DegPerLap"]
+    hard_slopes = stint_deg[stint_deg["Compound"] == "HARD"]["DegPerLap"]
+    assert med_slopes.median() == pytest.approx(0.090, abs=0.005)
+    assert hard_slopes.median() == pytest.approx(0.045, abs=0.005)
+
+
+def test_lockstep_pit_stops_report_unidentifiable_rather_than_guessing():
+    # Every car starts on Medium and pits on the exact same lap 18 under Safety Car -> zero same-lap age spread.
+    rows = []
+    for idx in range(6):
+        drv = f"L{idx}"
+        for lap in range(2, 35):
+            if lap in (18, 19):
+                continue
+            stint = 1 if lap < 18 else 2
+            cmp_name = "MEDIUM" if stint == 1 else "HARD"
+            age = (lap - 1) if stint == 1 else (lap - 18)
+            rows.append(
+                {
+                    "Driver": drv,
+                    "Team": "Team",
+                    "LapNumber": lap,
+                    "Stint": stint,
+                    "Compound": cmp_name,
+                    "TyreLife": float(age),
+                    "LapTime": 80.0 + 0.2 * idx + 0.07 * age - 0.09 * lap,
+                }
+            )
+    fit = separate_track_evolution(pd.DataFrame(rows))
+    assert not fit.identifiable
+    assert fit.overlapping_laps == 0
+    assert fit.compound_wear == {}

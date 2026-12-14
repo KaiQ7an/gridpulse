@@ -288,11 +288,11 @@ body.theme-light .lap-sector.sec-running {
   background: rgba(148, 163, 184, 0.14);
   color: var(--gp-ink);
 }
-.lap-sector.sec-pending {
+body.theme-light .lap-sector.sec-pending {
   border-left-color: rgba(148, 163, 184, 0.28);
   opacity: 0.55;
 }
-.lap-sector.sec-purple {
+body.theme-light .lap-sector.sec-purple {
   color: #6b21a8;
   background: rgba(168, 85, 247, 0.12);
 }
@@ -528,6 +528,12 @@ button#gp_rec.recording {
   font-size: 11px;
   font-weight: 800;
 }
+.mini-start {
+  margin-left: 6px;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--gp-muted);
+}
 .mini-group {
   display: grid;
   gap: 2.5px;
@@ -660,4 +666,24 @@ body.theme-light .mini-wf-cursor {
   right: 0;
   border-radius: 1.5px;
   pointer-events: none;
+}
+
+@container (max-width: 480px) {
+  .mini-panel { padding: 8px 9px 9px; }
+  .mini-grid { gap: 4px 6px; padding: 5px 6px 7px; }
+  .mini-wf-sides { gap: 6px; font-size: 9.5px; }
+}
+
+@media (pointer: coarse) {
+  button:not(.mini-cell):not(.mini-jump) {
+    min-height: 38px;
+    padding: 6px 12px;
+  }
+  .jump-chip {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+  .mini-cell {
+    height: 18px;
+  }
 }

@@ -6,39 +6,39 @@
 [data-testid="stMainBlockContainer"] { padding-top: 3.5rem; padding-bottom: 4rem; padding-left: 3rem; padding-right: 3rem;
   max-width: 1760px; width: 100%; min-width: 0; container-type: inline-size; container-name: gp-main; }
 [data-testid="stSidebarUserContent"] { padding-top: 1.2rem; }
-h1, h2, h3 { letter-spacing: -0.01em; }
+h1, h2, h3 { letter-spacing: -0.01em; text-wrap: balance; }
 
 /* Page header */
 :root { --gp-muted:light-dark(#555e6b,#b9c1cc); --gp-accent:light-dark(#bc211b,#ff817a); }
 .pl-eyebrow { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase;
   color: var(--gp-accent); margin-bottom: 0.15rem; }
 .pl-title { font-family: "Titillium Web", sans-serif; font-weight: 700; font-size: 2.5rem; line-height: 1.08;
-  margin: 0.1rem 0 0; padding: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 0.15em 0; }
+  margin: 0.1rem 0 0; padding: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 0.15em 0; text-wrap: balance; }
 .pl-head-row { display: flex; align-items: center; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap;
   margin-bottom: 4px; }
 .pl-head-main { flex: 1 1 320px; min-width: 0; }
 .pl-head-row .pl-sub { margin-bottom: 0.25rem; }
-.pl-team-plate { position: relative; display: inline-flex; align-items: center; gap: 14px; flex: none;
-  height: 54px; padding: 0 18px; border-radius: 6px; box-sizing: border-box; overflow: hidden;
+.pl-team-plate { position: relative; display: inline-flex; align-items: center; gap: 14px; flex: 0 1 auto;
+  min-block-size: 54px; max-inline-size: 100%; padding: 7px 18px; border-radius: 6px; box-sizing: border-box; overflow: hidden;
   background: light-dark(#151921, rgba(255,255,255,0.035));
   color: light-dark(#F3F4F6, inherit);
   border: 1px solid light-dark(rgba(15,23,42,0.16), rgba(255,255,255,0.12));
   border-bottom: 2px solid var(--team); }
 .pl-plate-mark { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 28px; flex: none; }
 .pl-plate-mark img { width: 100%; height: 100%; object-fit: contain; display: block; opacity: 0.94; }
-.pl-plate-sep { width: 1px; height: 24px; background: light-dark(rgba(255,255,255,0.16), rgba(255,255,255,0.14)); flex: none; }
+.pl-plate-sep { width: 1px; align-self: stretch; min-height: 22px; background: light-dark(rgba(255,255,255,0.16), rgba(255,255,255,0.14)); flex: none; }
 .pl-plate-text { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; }
 .pl-plate-name { font-family: "Titillium Web", sans-serif; font-size: 0.78rem; font-weight: 700;
-  letter-spacing: 0.12em; text-transform: uppercase; line-height: 1.1; white-space: nowrap; }
+  letter-spacing: 0.12em; text-transform: uppercase; line-height: 1.15; white-space: nowrap; }
 .pl-plate-sub { font-size: 0.64rem; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase;
-  opacity: 0.56; line-height: 1.1; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  opacity: 0.56; line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pl-team-logo { display: inline-flex; align-items: center; justify-content: center; flex: none;
   border-radius: 11px; padding: 6px; margin-right: 14px;
   background: linear-gradient(145deg, color-mix(in srgb, var(--team) 30%, #151b26), #0f141d);
   border: 1px solid color-mix(in srgb, var(--team) 58%, rgba(255,255,255,0.16));
   box-shadow: 0 4px 14px rgba(0,0,0,0.24); }
 .pl-team-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.pl-sub { color:var(--gp-muted); font-size: 0.98rem; margin-top: 0.45rem; margin-bottom: 0.6rem; }
+.pl-sub { color:var(--gp-muted); font-size: 0.98rem; margin-top: 0.45rem; margin-bottom: 0.6rem; text-wrap: pretty; }
 
 /* Status strip: small labelled values in a row */
 .pl-strip { display: flex; flex-wrap: wrap; gap: 12px; margin: 6px 0 10px; }
@@ -127,7 +127,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 /* Section labels inside cards */
 .pl-label { font-size: 0.78rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color:var(--gp-muted);
   margin: 2px 0 6px; }
-.pl-note { font-size: 0.94rem; color:var(--gp-muted); margin: 0 0 10px; line-height: 1.5; }
+.pl-note { font-size: 0.94rem; color:var(--gp-muted); margin: 0 0 10px; line-height: 1.5; text-wrap: pretty; }
 .pl-loading { border:1px solid rgba(128,128,128,.25);border-radius:10px;padding:24px;min-height:210px; }
 .pl-loading strong { font-size:1.25rem; }.pl-loading p { color:var(--gp-muted);line-height:1.6; }
 .pl-loading-line { height:16px;max-width:650px;background:rgba(128,128,128,.15);border-radius:5px;margin:20px 0; }
@@ -135,7 +135,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 
 /* One-line takeaway under a page header */
 .pl-insight { border-left: 3px solid #E10600; border-radius: 4px 10px 10px 4px; padding: 14px 18px; margin: 8px 0 8px;
-  background: rgba(128,128,128,0.06); font-size: 0.98rem; line-height: 1.6; }
+  background: rgba(128,128,128,0.06); font-size: 0.98rem; line-height: 1.6; text-wrap: pretty; }
 
 /* Race feed */
 .pl-situation { font-weight: 600; font-size: 1.02rem; margin: 2px 0 12px; }
@@ -293,12 +293,18 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .pl-h2h-track span { display: block; height: 100%; border-radius: 999px; }
 
 /* Team weekend-by-weekend scorecard */
-.pl-tlog-wrap { max-height: 380px; overflow-y: auto; }
+.pl-tlog-wrap { max-height: 380px; overflow: auto; max-width: 100%; container-type: inline-size; scrollbar-gutter: stable; }
 .pl-tlog { display: grid; grid-template-columns: 42px minmax(130px, 1fr) 114px 114px 66px minmax(170px, auto);
-  gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(128,128,128,0.12);
+  min-width: 580px; gap: 8px; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(128,128,128,0.12);
   font-size: 0.86rem; font-variant-numeric: tabular-nums; }
-.pl-tlog.head { border-bottom: 1px solid rgba(128,128,128,0.28); padding-top: 0; font-size: 0.66rem;
-  font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; opacity: 0.6; }
+.pl-tlog.head { position: sticky; top: 0; z-index: 2; background: light-dark(#F8F9FB, #0E1117);
+  border-bottom: 1px solid rgba(128,128,128,0.28); padding-top: 4px; font-size: 0.66rem;
+  font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gp-muted); }
+@container (max-width: 620px) {
+  .pl-tlog { grid-template-columns: 32px minmax(105px, 1fr) 98px 98px 54px minmax(145px, auto);
+    min-width: 520px; gap: 6px; font-size: 0.8rem; }
+  .pl-tlog .q-mini { font-size: 0.66rem; margin-right: 2px; }
+}
 .pl-tlog .num { text-align: right; white-space: nowrap; }
 .pl-tlog .q-mini { font-size: 0.72rem; margin-right: 4px; }
 .pl-tlog .muted { opacity: 0.55; }
@@ -328,6 +334,7 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 .pl-pos.fl { text-decoration: underline 2px #A855F7; text-underline-offset: 3px; }
 
 /* A driver's season, race by race */
+.pl-res-wrap { overflow-x: auto; max-width: 100%; }
 .pl-res { display: grid; grid-template-columns: 30px minmax(0, 1fr) 44px 40px 52px 48px; gap: 8px; align-items: center;
   padding: 6px 4px; border-bottom: 1px solid rgba(128,128,128,0.12); font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .pl-res.sprints { grid-template-columns: 30px minmax(0, 1fr) 44px 40px 52px 52px 58px; }
@@ -434,7 +441,8 @@ h1, h2, h3 { letter-spacing: -0.01em; }
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] { padding-left: 1rem; padding-right: 1rem; padding-top: 4rem; }
   .pl-title { font-size: 2rem; }
-  .pl-team-plate { height: 46px; padding: 0 12px; gap: 10px; }
+  .pl-team-plate { min-block-size: 46px; padding: 6px 12px; gap: 10px; }
+  .pl-plate-name, .pl-plate-sub { white-space: normal; overflow-wrap: anywhere; }
   .pl-plate-mark { width: 32px; height: 22px; }
   .pl-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .pl-stat { min-width: 0; padding: 9px 12px 10px; }
@@ -494,8 +502,15 @@ h1, h2, h3 { letter-spacing: -0.01em; }
   .pl-ev{grid-template-columns:36px 64px minmax(0,1fr);gap:6px}
   .pl-ev .txt{overflow-wrap:anywhere}
 }
-a:focus-visible,summary:focus-visible{outline:2px solid light-dark(#1468b8,#7abfff);outline-offset:3px}
-@media(pointer:coarse){button,[role="button"],summary{min-height:44px} .scoreboard th,.scoreboard td{padding-top:14px;padding-bottom:14px}}
+a:focus-visible,summary:focus-visible,
+.pl-qwrap:focus-visible,.pl-ms-wrap:focus-visible,.pl-tlog-wrap:focus-visible,
+.pl-cy-wrap:focus-visible,.pl-mx:focus-visible,.pl-res-wrap:focus-visible{outline:2px solid light-dark(#1468b8,#7abfff);outline-offset:3px;border-radius:6px}
+@media(pointer:coarse){
+  button,[role="button"],summary{min-height:44px}
+  a.pl-q,a.pl-ms-row{min-block-size:44px}
+  .pl-sq-chip{min-block-size:36px;padding:6px 11px}
+  .scoreboard th,.scoreboard td{padding-top:14px;padding-bottom:14px}
+}
 
 .pl-status-main .v,.pl-status-details .v{white-space:normal;line-height:1.45;overflow-wrap:anywhere}
 .pl-secrow .who{display:flex;flex-wrap:wrap;gap:5px;align-items:baseline}
@@ -518,6 +533,7 @@ a:focus-visible,summary:focus-visible{outline:2px solid light-dark(#1468b8,#7abf
 @container gp-main (max-width: 600px) {
   [data-testid="stMainBlockContainer"] { padding-left: 1rem; padding-right: 1rem; }
   .pl-title { font-size: 1.85rem; }
+  .pl-plate-name, .pl-plate-sub { white-space: normal; overflow-wrap: anywhere; }
   .st-key-replay-workspace [data-testid="stHorizontalBlock"] { flex-direction: column; gap: 1rem; }
   .st-key-replay-workspace [data-testid="stColumn"] { width: 100% !important; flex: 1 1 auto !important; }
   .st-key-replay-workspace [data-testid="stColumn"]:has(.st-key-card-views) { order: -1; }
@@ -654,3 +670,9 @@ a.pl-ms-row.selected, div.pl-ms-row.selected {
 .ms-led.yellow { background: #eab308; }
 .ms-led.pit { background: repeating-linear-gradient(135deg, #64748b 0 2px, rgba(100,116,139,0.25) 2px 4px); }
 .ms-led.empty { background: rgba(128,128,128,0.14); box-shadow: none; }
+@container (max-width: 560px) {
+  .pl-ms-row { grid-template-columns: 18px minmax(56px, 0.65fr) repeat(3, minmax(104px, 1.3fr));
+    min-width: 420px; gap: 6px; padding: 5px 4px; }
+  .pl-ms-row .ms-hsec .ms-cnt { display: none; }
+  .pl-ms-legend { gap: 5px 10px; font-size: 0.66rem; }
+}

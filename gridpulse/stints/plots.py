@@ -86,3 +86,27 @@ def plot_degradation(deg: pd.DataFrame, title: str, path) -> None:
     fig.tight_layout(rect=(0, 0, 1, 0.96))
     fig.savefig(path, dpi=150)
     plt.close(fig)
+
+
+def plot_season_degradation(season_df: pd.DataFrame, title: str, path) -> None:
+    """Horizontal bars ranking every identifiable circuit in a season by measured dry-tyre degradation."""
+    sub = season_df.dropna(subset=["OverallWear"]).sort_values("OverallWear").reset_index(drop=True)
+    labels = "R" + sub["Round"].astype(str) + "  " + sub["Location"].astype(str)
+
+    fig, ax = plt.subplots(figsize=(8.6, 0.30 * len(sub) + 1.5))
+    med = float(sub["OverallWear"].median()) if not sub.empty else 0.05
+    colors = ["#E10600" if v >= med * 1.25 else ("#F59E0B" if v >= med * 0.85 else "#16A34A") for v in sub["OverallWear"]]
+    ax.barh(labels, sub["OverallWear"], color=colors, height=0.68, edgecolor="white", linewidth=1)
+    ax.axvline(0, color=MUTED, linewidth=0.8)
+
+    for y_idx, val in enumerate(sub["OverallWear"]):
+        ax.text(max(float(val), 0.0) + 0.002, y_idx, f"{val:+.3f}", va="center", ha="left", fontsize=7.5, color=MUTED)
+
+    ax.set_xlabel("Same-lap dry-tyre degradation (s lost per lap of tyre age, track-evolution separated)", color=MUTED, fontsize=9)
+    ax.tick_params(axis="y", labelsize=8.5, colors=INK)
+    _style_axes(ax)
+    ax.grid(axis="y", visible=False)
+    ax.set_title(title, loc="left", fontsize=12, color=INK)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+    plt.close(fig)

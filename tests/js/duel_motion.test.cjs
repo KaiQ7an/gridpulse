@@ -6,6 +6,24 @@ const vm = require('node:vm');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../gridpulse/onboard/duel_player/motion.js'), 'utf8'), context);
 const motion = context.window.GridPulseMotion;
+test('a purple is replaced only when the later record is visible, including on seek', () => {
+  const duel = {
+    ref: {code: 'RUS', timing_segments: [[], [2049, 2051, 2051]]},
+    other: {code: 'NOR', timing_segments: [[], [2049, 2049, 2051]]},
+    purple_holders: [{}, {2: 1}, {}],
+  };
+  const status = (car, otherDone, slot = 2) => motion.miniStatus(duel, car, 1, slot, otherDone);
+  assert.equal(status(0, 2), 2051);
+  assert.equal(status(0, 3), 2049);
+  assert.equal(status(1, 3), 2051);
+  assert.equal(status(0, 3, 1), 2051);
+  assert.equal(status(0, 2), 2051);
+  assert.equal(duel.ref.timing_segments[1][2], 2051);
+  duel.purple_holders[1][2] = null;
+  assert.equal(status(0, 3), 'unknownOrder');
+  assert.equal(status(1, 3), 'unknownOrder');
+});
+
 const close = (a, b, tolerance = 1e-7) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`);
 
 test('delta labels show negative for the car ahead and positive for the car behind', () => {

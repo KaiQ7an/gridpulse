@@ -16,7 +16,7 @@ from gridpulse.pitwall.atlas_map import atlas_map
 from gridpulse.pitwall.corner_guide import corner_guide
 from gridpulse.pitwall.navigation import url
 from gridpulse.season.atlas import REGIONS, browse_circuits, catalog, circuit_fact, in_region, record_holders
-from gridpulse.season.circuits import circuit_years, circuits, saved_races
+from gridpulse.season.circuits import circuit_years, circuits, saved_races, season_degradation
 from gridpulse.season.comparison import comparison_slugs, comparison_table
 from gridpulse.season.tours import corner_label, corner_tour
 
@@ -52,6 +52,15 @@ def cached_track(year: int, round_number: int) -> dict | None:
 def _cached_track(year: int, round_number: int, revision: tuple) -> dict | None:
     parts = snapshots.load_race(year, round_number, "R")
     return parts["track"] if parts else None
+
+
+def cached_season_degradation(year: int) -> pd.DataFrame:
+    return _cached_season_degradation(year, snapshots.revision(year))
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def _cached_season_degradation(year: int, revision: tuple) -> pd.DataFrame:
+    return season_degradation(year)
 
 
 def render() -> None:
@@ -227,6 +236,7 @@ def render_atlas(region: str) -> None:
                         f'<div class="atlas-card-meta">{len(in_region(key))} circuits</div>')
                 st.button(f"Explore {info['name']}", key=f"atlas-region-{key}", on_click=navigate, args=(key,),
                           icon=":material/arrow_outward:", width="stretch")
+    render_season_degradation(region)
     ui.label("Find your next circuit")
     saved_filters = st.session_state.get("atlas_filters", {})
     for key, default in (("atlas_search", ""), ("atlas_sort", "Atlas order"), ("atlas_kind", "All")):
@@ -268,6 +278,116 @@ def render_atlas(region: str) -> None:
 def reset_filters() -> None:
     st.session_state.update(atlas_search="", atlas_kind="All", atlas_sort="Atlas order")
     st.session_state.atlas_filters = {}
+
+
+def render_season_degradation(region: str) -> None:
+    """Whole-season tyre degradation and track-evolution comparison across saved circuits."""
+    all_saved = cached_races()
+    if all_saved.empty:
+        return
+    years_avail = sorted(all_saved["Year"].astype(int).unique().tolist(), reverse=True)
+    with st.container(border=True, key="card-atlas-season-deg"):
+        head_l, head_m, head_r = st.columns([5, 2, 4], vertical_alignment="center")
+        with head_l:
+            ui.label("Season tyre degradation across circuits")
+        with head_m:
+            year_sel = st.selectbox(
+                "Degradation season",
+                years_avail,
+                index=0,
+                key="atlas_deg_year",
+                label_visibility="collapsed",
+                format_func=lambda y: f"{y} season",
+            )
+        with head_r:
+            deg_mode = st.segmented_control(
+                "Degradation view",
+                ["Overall wear", "By compound", "Track evolution"],
+                default="Overall wear",
+                required=True,
+                key="atlas_deg_mode",
+                label_visibility="collapsed",
+            )
+        season_df = cached_season_degradation(int(year_sel))
+        if region != "world" and not season_df.empty:
+            region_keys = {c["key"] for c in in_region(region)}
+            season_df = season_df[season_df["Circuit"].isin(region_keys)].reset_index(drop=True)
+        measured = season_df[season_df["Identifiable"] & season_df["OverallWear"].notna()]
+        if measured.empty:
+            ui.note(f"No dry Grand Prix with staggered mixed-age pit stops saved in this view for {year_sel}.")
+            return
+
+        hi_row = measured.loc[measured["OverallWear"].idxmax()]
+        lo_row = measured.loc[measured["OverallWear"].idxmin()]
+        evo_valid = measured.dropna(subset=["TrackEvolution"])
+        rubber_row = evo_valid.loc[evo_valid["TrackEvolution"].idxmin()] if not evo_valid.empty else None
+        skipped = len(season_df) - len(measured)
+        skip_note = f"{skipped} wet / lockstep omitted" if skipped > 0 else "all saved GPs"
+
+        stats = [
+            ui.stat("Highest tyre wear", f"{hi_row['OverallWear']:+.3f} s/lap", small=str(hi_row["Location"])),
+            ui.stat("Lowest tyre wear", f"{lo_row['OverallWear']:+.3f} s/lap", small=str(lo_row["Location"])),
+            ui.stat("Season median", f"{measured['OverallWear'].median():+.3f} s/lap", small="track-trend separated"),
+        ]
+        if rubber_row is not None:
+            stats.append(
+                ui.stat(
+                    "Strongest rubber-in",
+                    f"{rubber_row['TrackEvolution']:+.3f} s/lap",
+                    small=str(rubber_row["Location"]),
+                    tip="Isolated track grip improvement beyond 0.060 s/lap fuel burn",
+                )
+            )
+        stats.append(ui.stat("Measured GPs", f"{len(measured)} of {len(season_df)}", small=skip_note))
+        ui.strip(stats)
+        ui.note(
+            "Estimated across the full season by comparing drivers on different tyre ages on the same clean green-flag laps, "
+            "removing per-lap fuel burn and non-linear track evolution. Wet races or lockstep safety-car pit windows without "
+            "overlapping tyre ages are left unestimated rather than guessed."
+        )
+        st.plotly_chart(
+            charts.season_degradation_chart(season_df, mode=deg_mode),
+            width="stretch",
+            key="chart_atlas_season_deg",
+            config={"displayModeBar": False},
+        )
+        with st.expander(f"Full {year_sel} circuit degradation table & CSV"):
+            display_cols = [
+                "Round",
+                "Location",
+                "OverallWear",
+                "SoftWear",
+                "MediumWear",
+                "HardWear",
+                "TrackEvolution",
+                "StopsPerFinisher",
+                "PitLoss",
+                "OverlappingLaps",
+                "Wet",
+            ]
+            shown = season_df[display_cols].rename(
+                columns={
+                    "Round": "Rd",
+                    "OverallWear": "Wear (s/lap)",
+                    "SoftWear": "Soft",
+                    "MediumWear": "Medium",
+                    "HardWear": "Hard",
+                    "TrackEvolution": "Track evo (s/lap)",
+                    "StopsPerFinisher": "Stops / car",
+                    "PitLoss": "Pit loss (s)",
+                    "OverlappingLaps": "Mixed-age laps",
+                }
+            )
+            st.dataframe(shown, hide_index=True, width="stretch")
+            st.download_button(
+                f"Download {year_sel} season degradation CSV",
+                season_df.to_csv(index=False).encode("utf-8-sig"),
+                file_name=f"gridpulse-{year_sel}-season-degradation.csv",
+                mime="text/csv",
+                on_click="ignore",
+                icon=":material/download:",
+                key="atlas_season_deg_csv",
+            )
 
 
 def outline_for(key: int, table: pd.DataFrame) -> dict | None:

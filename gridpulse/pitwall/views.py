@@ -15,7 +15,11 @@ from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
 from gridpulse.pitwall.timing import stint_timeline
 from gridpulse.radio import transcribe, translate
-from gridpulse.stints.pace import add_trend_corrected_time, stint_degradation
+from gridpulse.stints.pace import (
+    add_track_corrected_time,
+    separate_track_evolution,
+    stint_degradation,
+)
 from gridpulse.undercut.analysis import (
     ordinary_stationary_times,
     pair_gap,
@@ -27,7 +31,6 @@ from gridpulse.undercut.charts import battle_chart, pit_loss_chart
 from gridpulse.undercut.window import (
     DRY,
     MODEL_Z,
-    fit_tyre_model,
     lap_coefficients,
     laps_to_catch,
     stay_out_time,
@@ -78,23 +81,50 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
     ui.label("Stint pace trend")
     race_clean = race.clean_through(lap)
     clean = race_clean[race_clean["Driver"].isin(focus)]
-    dry_field = race_clean[race_clean["Compound"].isin(DRY)]
-    field_model = fit_tyre_model(dry_field) if len(dry_field) >= 10 else None
-    separated = (field_model is not None and not field_model.prior_only
-                 and any(c in field_model.deg_measured and field_model.wear_information.get(c, 0) >= 0.5
-                         for c in DRY))
-    use_field_trend = False
-    if separated:
-        use_field_trend = st.toggle(
-            "Separate track evolution (mixed-age field fit)",
+    evo_fit = separate_track_evolution(race_clean)
+    use_track_sep = False
+    if evo_fit.identifiable:
+        evo_dir = "rubbering in" if evo_fit.track_evolution < -0.003 else (
+            "track slowing" if evo_fit.track_evolution > 0.003 else "near fuel-only"
+        )
+        wear_pills = [
+            ui.stat(
+                f"{cmp_name.title()} wear",
+                f"{evo_fit.compound_wear[cmp_name]:+.3f} s/lap",
+                small=f"±{evo_fit.compound_se[cmp_name]:.3f} · {evo_fit.compound_samples.get(cmp_name, 0)} laps",
+                tip="Unregularized same-lap mixed-age tyre wear after removing per-lap track state",
+            )
+            for cmp_name in ("SOFT", "MEDIUM", "HARD")
+            if cmp_name in evo_fit.compound_wear
+        ]
+        ui.strip(
+            [
+                ui.stat(
+                    "Track evolution",
+                    f"{evo_fit.track_evolution:+.3f} s/lap",
+                    small=f"{evo_dir} (net {evo_fit.lap_trend:+.3f})",
+                    tip=f"Isolated track-grip trend beyond −{evo_fit.fuel_effect:.3f} s/lap fuel burn",
+                ),
+                *wear_pills,
+                ui.stat(
+                    "Mixed-age laps",
+                    str(evo_fit.overlapping_laps),
+                    small="age spread ≥ 3 laps",
+                    tip="Clean green-flag laps where drivers ran simultaneously on different tyre ages",
+                ),
+            ]
+        )
+        use_track_sep = st.toggle(
+            "Separate track evolution (same-lap mixed-age fit)",
             value=True,
             key="tyres_sep_trend",
-            help="Adjusts stint slopes using the field-wide fuel + track evolution trend across overlapping tyre ages.",
+            help="Subtracts the measured per-lap field state (fuel burn + track evolution) estimated across drivers on different tyre ages in the same laps.",
         )
-    if use_field_trend and field_model is not None:
-        deg = stint_degradation(add_trend_corrected_time(clean, race.total_laps, field_model.trend),
-                                time_col="LapTimeTrendCorr")
+    if use_track_sep and evo_fit.identifiable:
+        clean_adj = add_track_corrected_time(clean, evo_fit, race.total_laps)
+        deg = stint_degradation(clean_adj, time_col="LapTimeTrackCorr")
     else:
+        clean_adj = clean
         deg = stint_degradation(clean)
     if deg.empty:
         if tower.loc[tower['Driver'].isin(focus), 'Compound'].isin(DRY).any():
@@ -105,17 +135,23 @@ def tyres_view(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int
         else:
             ui.note("No measured dry-tyre stint yet. The typical slick-tyre reference does not model wet tyres.")
     else:
-        if use_field_trend and field_model is not None:
-            ui.note(f"Pace slope after subtracting the field-fitted lap trend ({abs(field_model.trend):.3f} s/lap "
-                    "fuel burn + track evolution across overlapping tyre ages), rather than fixed 0.060 s/lap fuel only. "
-                    "Traffic and energy strategy can still affect individual stints.")
+        if use_track_sep and evo_fit.identifiable:
+            ui.note(f"Stint wear slopes after removing per-lap track + fuel evolution (net {evo_fit.lap_trend:+.3f} s/lap: "
+                    f"−{evo_fit.fuel_effect:.3f} fuel and {evo_fit.track_evolution:+.3f} track evolution across "
+                    f"{evo_fit.overlapping_laps} mixed-age laps). Traffic and energy management can still affect individual stints.")
         else:
-            ui.note("Fuel-corrected pace slope for the focus drivers. Track evolution, traffic and energy strategy "
-                    "can affect this trend; it is not an isolated measurement of physical tyre wear.")
+            ui.note("Fuel-corrected pace slope for the focus drivers (fixed 0.060 s/lap fuel burn). Track evolution, "
+                    "traffic and energy strategy can affect this trend; staggered stops are needed to isolate tyre wear.")
         st.plotly_chart(charts.readable(charts.degradation_chart(deg), race.full_names), width="stretch", key="chart_deg")
+    if evo_fit.identifiable:
+        with st.expander("Track evolution & fuel curve · same-lap decomposition"):
+            ui.note("Each dot is the field's clean-lap pace offset on that lap after removing driver pace, compound offsets "
+                    "and same-lap tyre wear. Departure from the dotted fuel-only line shows track rubbering-in or thermal shifts.")
+            st.plotly_chart(charts.track_evolution_chart(evo_fit, race.total_laps), width="stretch",
+                            key="chart_track_evo", config={"displayModeBar": False})
     if focus and not clean.empty and "TyreLife" in clean:
-        time_col = "LapTimeTrendCorr" if (use_field_trend and field_model is not None) else "LapTimeFuelCorr"
-        clean_fit_src = add_trend_corrected_time(clean, race.total_laps, field_model.trend) if (use_field_trend and field_model is not None) else clean
+        time_col = "LapTimeTrackCorr" if (use_track_sep and evo_fit.identifiable) else "LapTimeFuelCorr"
+        clean_fit_src = clean_adj if (use_track_sep and evo_fit.identifiable) else clean
         fits = engineering.stint_fits(clean_fit_src, focus, time_col=time_col)
         ui.label("Tyre age vs fuel-corrected pace · crossover & slope")
         ui.note("Each clean lap plotted against tyre age with least-squares stint slopes (s/lap) to spot compound crossover points.")

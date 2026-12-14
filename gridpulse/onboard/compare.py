@@ -14,10 +14,14 @@ import pandas as pd
 _PROJECTION_CANDIDATES = 131_072
 
 
-def _seconds(time) -> np.ndarray:
+def to_seconds(time) -> np.ndarray:
+    """Convert a timedelta Series or numeric time sequence into float64 seconds."""
     if pd.api.types.is_timedelta64_dtype(time):
-        return time.dt.total_seconds().to_numpy()
-    return np.asarray(time, dtype=float)
+        return time.dt.total_seconds().to_numpy(dtype=float)
+    return pd.to_numeric(time, errors="coerce").to_numpy(dtype=float)
+
+
+_seconds = to_seconds
 
 
 def project_onto(ref: pd.DataFrame, other: pd.DataFrame, window: float = 0.08) -> np.ndarray:

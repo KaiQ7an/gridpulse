@@ -26,16 +26,11 @@ from gridpulse.onboard.data import (
 from gridpulse.onboard.duel import sector_benchmarks_from_laps
 from gridpulse.onboard.energy import driving_phases
 from gridpulse.onboard.quality import comparison_issues
-from gridpulse.pitwall import charts, driver_picker, duel_view, energy_view, event_names, explain, ui
-from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import integer, replay_params, select_season
+from gridpulse.pitwall import charts, driver_picker, duel_view, energy_view, explain, ui
+from gridpulse.pitwall.data import FIRST_SEASON
+from gridpulse.pitwall.navigation import cached_races, integer, replay_params, select_event, select_season
 from gridpulse.pitwall.timing import format_lap_time
 from gridpulse.session import TimingUnavailable
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def cached_races(year: int) -> pd.DataFrame:
-    return completed_races(year)
 
 
 @st.cache_resource(show_spinner=False, max_entries=4)
@@ -45,7 +40,7 @@ def cached_weekend(year: int, round_number: int, kind: str, validity_version: in
 
 @st.cache_data(show_spinner=False, max_entries=16)
 def cached_compare(_weekend, key: tuple, ref: str, other: str, ref_lap: int | None = None,
-                   other_lap: int | None = None, validity_version: int = 5) -> OnboardData:
+                   other_lap: int | None = None, validity_version: int = 7) -> OnboardData:
     return _weekend.compare(ref, other, ref_lap, other_lap)
 
 
@@ -286,22 +281,9 @@ def render() -> None:
     if races.empty:
         st.info(f"No {year} races have finished yet. Pick an earlier season.")
         st.stop()
-    labels = [
-        f"R{r.RoundNumber} · {event_names.title(year, r.EventName, getattr(r, 'Location', ''))}"
-        + (" · Sprint" if "sprint" in str(getattr(r, "EventFormat", "")).lower() else "")
-        for r in races.itertuples()
-    ]
     requested_round = integer(params.get("round")) if incoming else None
-    if requested_round is None and "ob_event" not in ss and ss.get("selected_race", (None,))[0] == year:
-        requested_round = ss.selected_race[1]
-    rounds = races["RoundNumber"].astype(int).tolist()
-    if requested_round in rounds:
-        ss.ob_event = rounds.index(requested_round)
-    ss.setdefault("ob_event", len(races) - 1)
-    if ss["ob_event"] >= len(races):
-        ss.ob_event = len(races) - 1
-    i = st.sidebar.selectbox("Event", range(len(races)), format_func=lambda i: labels[i], key="ob_event")
-    round_number = int(races.loc[i, "RoundNumber"])
+    i = select_event(year, races, requested_round, label="Event", key="ob_event")
+    round_number = int(races.iloc[i]["RoundNumber"])
     if incoming and params.get("session") in SESSION_NAMES:
         ss.ob_session = params["session"]
     elif "ob_session" not in ss and ss.get("selected_race", (None, None))[:2] == (year, round_number):

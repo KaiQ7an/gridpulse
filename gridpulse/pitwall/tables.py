@@ -8,6 +8,7 @@ import html
 import pandas as pd
 import streamlit as st
 
+from gridpulse.mini_sectors import purple_holders
 from gridpulse.pitwall.ui import TYRE_LETTERS, driver_dot, lap_time, tyre
 
 FLAG_TAGS = {"Safety car": ("SC", ""), "VSC": ("VSC", ""), "VSC ending": ("VSC", ""), "Red flag": ("RED", " red")}
@@ -164,12 +165,15 @@ def quali_table(results, ideal, colors: dict[str, str], names=None, *, compare_u
             f'<b class="name-code">{html.escape(str(r.Driver))}</b></span>'
             + "".join(cells) + f'{gap_cell}<span class="num ideal">{ideal_html}</span></{tag}>'
         )
-    st.html(f'<div class="pl-qwrap"><div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>')
+    st.html(
+        '<div class="pl-qwrap" role="region" tabindex="0" aria-label="Qualifying classification">'
+        f'<div class="pl-qscroll">↔ Scroll to see every time column</div>{head}{"".join(rows)}</div>'
+    )
 
 
 _MINI_STATUS = {
-    2051: ("purple", "Session fastest (Purple)"),
-    2049: ("green", "Personal best (Green)"),
+    2051: ("purple", "Latest purple among displayed laps"),
+    2049: ("green", "PB at the time"),
     2048: ("yellow", "Slower than personal best (Yellow)"),
     2064: ("pit", "Pit lane"),
 }
@@ -189,6 +193,10 @@ def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors
         return
 
     sub = by_drv.loc[shown]
+    holders = purple_holders(
+        (getattr(r, "LapStartMs", None), (r.S1, r.S2, r.S3), (r.Seg1, r.Seg2, r.Seg3))
+        for r in sub.itertuples()
+    )
     best_s = {f"S{i}": sub[f"S{i}"].dropna().min() if sub[f"S{i}"].notna().any() else float("nan") for i in (1, 2, 3)}
     seg_counts = [
         max((len(sub.at[d, f"Seg{i}"]) for d in shown), default=0)
@@ -198,8 +206,8 @@ def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors
     legend = (
         '<div class="pl-ms-legend">'
         '<span class="ms-k">FIA TIMING LOOPS</span>'
-        '<span><i class="ms-led purple"></i>Purple (Session fastest)</span>'
-        '<span><i class="ms-led green"></i>Green (Personal best)</span>'
+        '<span><i class="ms-led purple"></i>Latest purple</span>'
+        '<span><i class="ms-led green"></i>PB at the time</span>'
         '<span><i class="ms-led yellow"></i>Yellow (Slower)</span>'
         '<span><i class="ms-led pit"></i>Pit</span>'
         '</div>'
@@ -225,6 +233,8 @@ def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors
         part_raw = str(row["Part"]) if pd.notna(row.get("Part")) and row.get("Part") else ""
         part_lbl = f"{prefix}{part_raw[1:]}" if part_raw.startswith("Q") else part_raw
         lap_meta = f"{part_lbl + ' · ' if part_lbl else ''}L{int(row['LapNumber'])}"
+        start = row.get("LapStartUTC")
+        lap_tip = f"{lap_meta} · Lap start ~{start} UTC" if pd.notna(start) else lap_meta
 
         sec_cells = []
         for i in (1, 2, 3):
@@ -249,7 +259,13 @@ def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors
             for j in range(n_slots):
                 code = segs[j] if j < len(segs) else None
                 cls, label = _MINI_STATUS.get(code, ("empty", "No loop recorded"))
-                tip = f"{drv} · {lap_meta} · S{i} M{j + 1} · {label}"
+                if code == 2051 and j in holders[i - 1]:
+                    holder = holders[i - 1][j]
+                    if holder is None:
+                        cls, label = "empty", "Purple recorded · order unknown"
+                    elif holder != idx - 1:
+                        cls, label = "green", f"Personal best · later beaten by {shown[holder]}"
+                tip = f"{drv} · {lap_tip} · S{i} M{j + 1} · {label}"
                 leds.append(f'<i class="ms-led {cls}" title="{html.escape(tip, quote=True)}"></i>')
             led_grid = (f'<div class="ms-leds" style="grid-template-columns:repeat({n_slots},minmax(0,1fr))">'
                         + "".join(leds) + '</div>')
@@ -272,7 +288,10 @@ def quali_minisector_board(ms_df: pd.DataFrame, drivers_order: list[str], colors
             + f'</{tag}>'
         )
 
-    st.html(f'<div class="pl-ms-wrap">{legend}{head}<div class="pl-ms-body">{"".join(body_rows)}</div></div>')
+    st.html(
+        '<div class="pl-ms-wrap" role="region" tabindex="0" aria-label="FIA qualifying mini-sector timing matrix">'
+        f'{legend}{head}<div class="pl-ms-body">{"".join(body_rows)}</div></div>'
+    )
 
 
 def team_drivers(drivers, battles, color: str, *, year: int | None = None,
@@ -427,7 +446,10 @@ def team_weekend_log(season, team: str, main_drivers: list[str], year: int) -> N
             f'{cell_for(sub, sp_sub, qsub, d1, is_sprint)}{cell_for(sub, sp_sub, qsub, d2, is_sprint)}{pts_html}'
             f'<span class="num links">{links}</span></div>'
         )
-    st.html('<div class="pl-tlog-wrap">' + head + "".join(rows_out) + "</div>")
+    st.html(
+        '<div class="pl-tlog-wrap" role="region" tabindex="0" aria-label="Team weekend scorecard">'
+        + head + "".join(rows_out) + "</div>"
+    )
 
 
 def position_cell(position, classified: bool = True, dsq: bool = False, pole: bool = False,
@@ -484,7 +506,10 @@ def driver_results_table(rows, year: int, *, driver: str | None = None) -> None:
             f'<span class="num">{position_cell(r.Position, r.Classified, r.Dsq, r.Pole, r.Fastest)}</span>'
             + (f'<span class="num">{sprint_cell}</span>' if sprints else "") + f'<span class="num">{points}</span></div>'
         )
-    st.html(f"{head}{''.join(out)}")
+    st.html(
+        '<div class="pl-res-wrap" role="region" tabindex="0" aria-label="Driver season results">'
+        f"{head}{''.join(out)}</div>"
+    )
 
 
 def standings_table(table, colors: dict[str, str], year: int, *, show_sprint_split: bool = True) -> None:
@@ -510,7 +535,10 @@ def standings_table(table, colors: dict[str, str], year: int, *, show_sprint_spl
             f'<span class="num"{pts_title}><b>{r.Points:g}</b>{pts_sub}</span>'
             f'<span class="num muted">{gap}</span></div>'
         )
-    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
+    st.html(
+        '<div class="pl-cy-wrap" role="region" tabindex="0" aria-label="Drivers championship standings">'
+        f'{head}{"".join(rows)}</div>'
+    )
 
 
 def results_matrix(results, table, rounds, poles, fastest, colors: dict[str, str], year: int) -> None:
@@ -542,7 +570,10 @@ def results_matrix(results, table, rounds, poles, fastest, colors: dict[str, str
                f'<a href="./drivers?year={year}&driver={d.Driver}" target="_self" title="{html.escape(d.FullName)}">'
                f'{html.escape(d.Driver)}</a></td>')
         body.append(f"<tr>{who}{''.join(cells)}<td class=\"pts\">{d.Points:g}</td></tr>")
-    st.html(f'<div class="pl-mx"><table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>')
+    st.html(
+        '<div class="pl-mx" role="region" tabindex="0" aria-label="Championship results matrix">'
+        f'<table><thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table></div>'
+    )
 
 
 def round_winners_table(winners, results, colors: dict[str, str], year: int) -> None:
@@ -574,7 +605,10 @@ def round_winners_table(winners, results, colors: dict[str, str], year: int) -> 
             f"<span>{who(w.Round, w.Fastest)}</span>"
             f"<span>{sp_html}</span></div>"
         )
-    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
+    st.html(
+        '<div class="pl-cy-wrap" role="region" tabindex="0" aria-label="Season round winners">'
+        f'{head}{"".join(rows)}</div>'
+    )
 
 
 def circuit_years_table(years) -> None:
@@ -608,4 +642,7 @@ def circuit_years_table(years) -> None:
             f'<span>{html.escape(", ".join(flags)) if flags else "<span class=muted>none</span>"}</span>'
             f"<span>{tyres}</span></div>"
         )
-    st.html(f'<div class="pl-cy-wrap">{head}{"".join(rows)}</div>')
+    st.html(
+        '<div class="pl-cy-wrap" role="region" tabindex="0" aria-label="Circuit history by year">'
+        f'{head}{"".join(rows)}</div>'
+    )

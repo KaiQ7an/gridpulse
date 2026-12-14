@@ -574,6 +574,18 @@
     return {positions:positions,indices:indices,nx:nx,nz:nz,sample:sample};
   }
 
+  // Session order decides ownership. Replay progress only gates when a
+  // replacement becomes visible, so rewinding never leaks a future result.
+  function miniStatus(duel, carIndex, sector, slot, otherDone) {
+    const car = carIndex === 0 ? duel.ref : duel.other;
+    const code = car.timing_segments?.[sector]?.[slot];
+    if (code !== 2051 || slot >= otherDone) return code;
+    const holder = duel.purple_holders?.[sector]?.[slot];
+    if (holder === undefined || holder === carIndex) return code;
+    if (holder === null) return "unknownOrder";
+    return duel.ref.code === duel.other.code ? 2048 : 2049;
+  }
+
   function signedDelta(referenceAdvantage, isReference, digits) {
     const delta = isReference ? -referenceAdvantage : referenceAdvantage;
     return (delta < 0 ? "-" : "+") + Math.abs(delta).toFixed(digits);
@@ -592,7 +604,7 @@
     return { available: true, sm: sm, smDisabled: isWet, ot: ot, tag: parts.join(" · ") };
   }
 
-  global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta,
+  global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta, miniStatus: miniStatus,
     createTrajectory: createTrajectory, createCameraRig: createCameraRig, classify2026Mode: classify2026Mode,
     createRoadSurface: createRoadSurface, placeOnRoad: placeOnRoad, createDuelMotion: createDuelMotion, createTerrainGrid: createTerrainGrid };
 })(window);

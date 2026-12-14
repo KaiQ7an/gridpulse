@@ -15,9 +15,8 @@ from gridpulse.pitwall.data import race_distance
 from gridpulse.pitwall.events import fastest_lap_candidates
 from gridpulse.pitwall.timing import neutralised_periods
 from gridpulse.season.data import _colors, _results
-from gridpulse.stints.pace import clean_race_laps
+from gridpulse.stints.pace import clean_race_laps, separate_track_evolution
 from gridpulse.undercut.analysis import pit_stops
-from gridpulse.undercut.window import DRY, fit_tyre_model
 
 COMPOUND_LETTER = {"SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W"}
 
@@ -72,17 +71,101 @@ def circuit_years(races: pd.DataFrame, circuit: int) -> pd.DataFrame:
 
 def _measured_tyre_wear(laps: pd.DataFrame) -> float:
     clean = clean_race_laps(laps)
-    clean = clean[clean["Compound"].isin(DRY)]
-    if len(clean) < 10:
+    fit = separate_track_evolution(clean)
+    if not fit.identifiable or not fit.compound_wear:
         return np.nan
-    model = fit_tyre_model(clean)
-    measured = [(model.deg[c], model.sample_counts.get(c, 0))
-                for c in DRY
-                if c in model.deg_measured and model.wear_information.get(c, 0) >= 0.5 and model.sample_counts.get(c, 0) > 0]
-    if not measured:
+    weighted = [
+        (wear_rate, fit.compound_samples.get(cmp_name, 0))
+        for cmp_name, wear_rate in fit.compound_wear.items()
+        if fit.compound_samples.get(cmp_name, 0) > 0
+    ]
+    if not weighted:
         return np.nan
-    total = sum(weight for _, weight in measured)
-    return round(sum(val * weight for val, weight in measured) / total, 3)
+    total = sum(weight for _, weight in weighted)
+    return round(sum(val * weight for val, weight in weighted) / total, 3)
+
+
+SEASON_DEG_COLUMNS = [
+    "Year",
+    "Round",
+    "Event",
+    "Location",
+    "Slug",
+    "Circuit",
+    "Wet",
+    "Identifiable",
+    "CleanLaps",
+    "OverlappingLaps",
+    "OverallWear",
+    "SoftWear",
+    "MediumWear",
+    "HardWear",
+    "LapTrend",
+    "TrackEvolution",
+    "StopsPerFinisher",
+    "PitLoss",
+]
+
+
+def season_degradation(year: int) -> pd.DataFrame:
+    """Compare measured dry-tyre degradation and track evolution across every saved Grand Prix in `year`."""
+    rows = []
+    for r in snapshots.races(year).sort_values("RoundNumber").itertuples():
+        rnd = int(r.RoundNumber)
+        parts = snapshots.load_race(year, rnd, "R")
+        if parts is None:
+            continue
+        laps = parts["laps"]
+        res = parts["results"]
+        weather = parts.get("weather")
+        wet = bool(laps["Compound"].isin(["INTERMEDIATE", "WET"]).any()) or (
+            weather is not None and "Rainfall" in weather and bool(weather["Rainfall"].eq(True).any())
+        )
+        clean = clean_race_laps(laps)
+        fit = separate_track_evolution(clean)
+
+        overall = np.nan
+        if fit.identifiable and fit.compound_wear:
+            weighted = [
+                (rate, fit.compound_samples.get(c, 0))
+                for c, rate in fit.compound_wear.items()
+                if fit.compound_samples.get(c, 0) > 0
+            ]
+            if weighted:
+                tot = sum(w for _, w in weighted)
+                overall = round(sum(v * w for v, w in weighted) / tot, 4)
+
+        table = _results(res, rnd, "R")
+        finishers = table.loc[table["Classified"], "Driver"]
+        stops = pit_stops(laps, parts.get("stationary"))
+        per_driver = stops.groupby("Driver").size().reindex(finishers, fill_value=0)
+        stops_per_finisher = round(float(per_driver.mean()), 2) if len(finishers) else np.nan
+        loss = (parts.get("pit_loss_ref") or {}).get("normal")
+        meta = snapshots.race_metadata(year, rnd) or {}
+
+        rows.append(
+            {
+                "Year": year,
+                "Round": rnd,
+                "Event": str(r.EventName),
+                "Location": str(r.Location),
+                "Slug": slug(str(r.Location)),
+                "Circuit": int(meta["circuit_key"]) if meta.get("circuit_key") is not None else -1,
+                "Wet": wet,
+                "Identifiable": bool(fit.identifiable),
+                "CleanLaps": int(len(clean)),
+                "OverlappingLaps": int(fit.overlapping_laps),
+                "OverallWear": overall,
+                "SoftWear": fit.compound_wear.get("SOFT", np.nan),
+                "MediumWear": fit.compound_wear.get("MEDIUM", np.nan),
+                "HardWear": fit.compound_wear.get("HARD", np.nan),
+                "LapTrend": fit.lap_trend if fit.identifiable else np.nan,
+                "TrackEvolution": fit.track_evolution if fit.identifiable else np.nan,
+                "StopsPerFinisher": stops_per_finisher,
+                "PitLoss": float(loss) if loss is not None and pd.notna(loss) else np.nan,
+            }
+        )
+    return pd.DataFrame(rows, columns=SEASON_DEG_COLUMNS)
 
 
 def _year(parts: dict, r) -> dict:

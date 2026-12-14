@@ -23,7 +23,7 @@ def test_first_visit_and_season_changes_use_snapshots_until_calendar_refresh(mon
     at.run()
     assert not at.exception and not calls
     year = at.selectbox(key='race_year').value
-    assert at.selectbox(key='race_pick').value == app.snapshots.races(year).RoundNumber.max()
+    assert at.selectbox(key='race_pick').value == app.snapshots.races(year).RoundNumber.min()
     at.selectbox(key='race_pick').set_value(int(app.snapshots.races(year).RoundNumber.max())).run()
     at.selectbox(key='race_year').set_value(2021).run()
     assert not at.exception and not calls  # stale round 17 must not trigger an online request

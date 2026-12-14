@@ -1040,6 +1040,22 @@
     return { done: done, current: done };
   }
 
+  // The canvas, split card and grid all use the same pair of completion
+  // counts for this frame, including after a seek or a driver swap.
+  let loopProgress;
+  function updateLoopProgress() {
+    loopProgress = [D.ref, D.other].map((car, idx) => {
+      const info = sectorTimingInfo(car);
+      return [0, 1, 2].map(sec =>
+        completedLoopsInSector(idx === 0, sec, car.timing_segments?.[sec]?.length || 6, info));
+    });
+  }
+
+  function loopStatus(car, sec, slot) {
+    const idx = car === D.ref ? 0 : 1;
+    return GridPulseMotion.miniStatus(D, idx, sec, slot, loopProgress[1 - idx][sec].done);
+  }
+
   function drawBroadcastTimingOverlay(W, H) {
     if (!D || !overlays) return;
     const s = cvDpr;
@@ -1174,11 +1190,11 @@
         const sx = barX0 + j * (segW + secGap);
         const tEnd = row.info.cross[j];
         const mini = row.car.timing_segments?.[j] || [];
-        const nCells = Math.max(mini.length, 6);
+        const nCells = mini.length || 6;
         const cellGap = 1.2 * s;
         const cellW = Math.max(1.5 * s, (segW - cellGap * (nCells - 1)) / nCells);
         const completed = tEnd != null && curT >= tEnd - 0.0005;
-        const loopSt = completedLoopsInSector(row.isRef, j, nCells, row.info);
+        const loopSt = loopProgress[row.isRef ? 0 : 1][j];
         const sw = sectorSwatchStyle(row.info.colors[j]);
 
         if (completed) {
@@ -1195,7 +1211,7 @@
           }
           if (mini.length) {
             for (let c = 0; c < mini.length; c++) {
-              ctx.fillStyle = MINI_STATUS[mini[c]]?.[2] || "rgba(148,163,184,0.35)";
+              ctx.fillStyle = MINI_STATUS[loopStatus(row.car, j, c)]?.[2] || "rgba(148,163,184,0.35)";
               ctx.fillRect(sx + c * (cellW + cellGap), row.ry + 8 * s, cellW, 3 * s);
             }
           }
@@ -1210,7 +1226,7 @@
           for (let c = 0; c < nCells; c++) {
             const cxCell = sx + c * (cellW + cellGap);
             if (c < loopSt.done) {
-              ctx.fillStyle = mini.length ? (MINI_STATUS[mini[c]]?.[2] || "rgba(226,232,240,0.55)") : "rgba(226, 232, 240, 0.50)";
+              ctx.fillStyle = mini.length ? (MINI_STATUS[loopStatus(row.car, j, c)]?.[2] || "rgba(226,232,240,0.55)") : "rgba(226, 232, 240, 0.50)";
             } else if (c === loopSt.current) {
               ctx.fillStyle = "#f8fafc";
             } else {
@@ -1357,7 +1373,7 @@
               const cg = 1.2 * s;
               const cwCell = Math.max(1.5 * s, (bw - cg * (mini.length - 1)) / mini.length);
               for (let c = 0; c < mini.length; c++) {
-                ctx.fillStyle = MINI_STATUS[mini[c]]?.[2] || "rgba(148,163,184,0.35)";
+                ctx.fillStyle = MINI_STATUS[loopStatus(row.car, activeIdx, c)]?.[2] || "rgba(148,163,184,0.35)";
                 ctx.fillRect(bx + c * (cwCell + cg), by + bh + 2 * s, cwCell, 4.2 * s);
               }
             }
@@ -1523,6 +1539,7 @@
 
   function renderFrame(dt, snapped) {
     if (destroyed || !D) return;
+    updateLoopProgress();
     const W = cv2d.width;
     const H = cv2d.height;
     ctx.clearRect(0, 0, W, H);
@@ -1641,8 +1658,8 @@
 
   const MINI_STATUS = {
     2048: ["yellow", "Slower than PB", "#eab308"],
-    2049: ["green", "Personal best", "#10b981"],
-    2051: ["purple", "Session fastest", "#a855f7"],
+    2049: ["green", "PB at the time", "#10b981"],
+    2051: ["purple", "Latest purple", "#a855f7"],
     2064: ["pit", "Pit lane", "#64748b"],
   };
 
@@ -1703,20 +1720,28 @@
 
     // 2. Progressive per-loop reveal of FIA Mini-Sector LEDs
     miniCellRefs.forEach(function (groupRef) {
-      const isRef = groupRef.carIdx === 0;
-      const st = completedLoopsInSector(isRef, groupRef.sec, groupRef.cells.length, infos[groupRef.carIdx]);
+      const car = groupRef.carIdx === 0 ? D.ref : D.other;
+      const st = loopProgress[groupRef.carIdx][groupRef.sec];
       groupRef.cells.forEach(function (c, j) {
         let nextState = "pending";
         if (j < st.done) {
-          nextState = "done";
+          nextState = loopStatus(car, groupRef.sec, j) ?? "unknown";
         } else if (j === st.current) {
           nextState = "current";
         }
         if (c.state !== nextState) {
           c.state = nextState;
-          if (nextState === "done") {
-            c.el.className = "mini-cell " + c.cls;
-            c.el.title = c.doneTitle;
+          if (j < st.done) {
+            const [cls, label] = MINI_STATUS[nextState] || ["unknown", "Unavailable"];
+            c.el.className = "mini-cell " + cls;
+            if (nextState === "unknownOrder") {
+              c.el.title = c.loopLabel + "Purple recorded · order unknown";
+            } else if (c.code === 2051 && nextState !== 2051) {
+              const holder = groupRef.carIdx === 0 ? D.other : D.ref;
+              c.el.title = c.loopLabel + label + " · Later beaten by " + holder.code + " L" + holder.lap_number;
+            } else {
+              c.el.title = c.loopLabel + label;
+            }
           } else if (nextState === "current") {
             c.el.className = "mini-cell pending current";
             c.el.title = c.pendingTitle + " (in loop)";
@@ -1810,7 +1835,7 @@
 
     if (counts.some(Boolean)) {
       const legend = element("div", "mini-legend");
-      legend.append(element("span", "", "Live loop refresh · click any slot to scrub"));
+      legend.append(element("span", "", "Estimated loop timing · earlier purples turn green"));
       [...Object.values(MINI_STATUS)].forEach(([cls, label]) => {
         const key = element("span", "mini-key", label);
         key.prepend(element("i", "mini-cell " + cls));
@@ -1823,8 +1848,9 @@
     const rInfo = sectorTimingInfo(D.ref);
     if (counts.some(Boolean)) {
       const grid = element("div", "mini-grid");
-      grid.style.gridTemplateColumns = "3.2em " + counts.map(n => "minmax(0," + Math.max(1, n) + "fr)").join(" ");
-      grid.append(element("span", ""));
+      const showStarts = cars.some(car => car.lap_start_utc);
+      grid.style.gridTemplateColumns = "max-content " + counts.map(n => "minmax(0," + Math.max(1, n) + "fr)").join(" ");
+      grid.append(element("span", "mini-heading", showStarts ? "Lap start · UTC" : "Driver"));
       counts.forEach((_, i) => {
         const heading = element("div", "mini-heading", "Sector " + (i + 1));
         const times = cars.map(car => car.sectors?.[i]);
@@ -1843,6 +1869,9 @@
       });
       cars.forEach((car, carIdx) => {
         const driver = element("b", "mini-driver", car.code);
+        if (showStarts) driver.append(element("span", "mini-start", car.lap_start_utc || "—"));
+        const lapLabel = car.code + " L" + car.lap_number +
+          (car.lap_start_utc ? " · Lap start ~" + car.lap_start_utc + " UTC" : "");
         driver.style.borderColor = carIdx === 0 ? car.color : segColor("other");
         grid.append(driver);
         const cInfo = sectorTimingInfo(car);
@@ -1854,11 +1883,10 @@
           const tEnd = cInfo.cross[i] || rInfo.cross[i] || (tStart + 25);
           const cellList = [];
           values.forEach((code, j) => {
-            const [cls, label] = MINI_STATUS[code] || ["unknown", "Unavailable"];
             const cell = element("button", "mini-cell pending");
             cell.type = "button";
-            const pendingTitle = car.code + " · S" + (i + 1) + " Loop " + (j + 1) + " · Pending (click to jump)";
-            const doneTitle = car.code + " · S" + (i + 1) + " Loop " + (j + 1) + " · " + label;
+            const loopLabel = lapLabel + " · S" + (i + 1) + " Loop " + (j + 1) + " · ";
+            const pendingTitle = loopLabel + "Pending (click to jump)";
             cell.title = pendingTitle;
             const jumpT = tStart + ((j + 1) / Math.max(1, values.length)) * Math.max(0.5, tEnd - tStart);
             cell.onclick = function () {
@@ -1866,7 +1894,7 @@
               snapCamera(curT);
               renderFrame(0.016, true);
             };
-            cellList.push({ el: cell, code: code, cls: cls, pendingTitle: pendingTitle, doneTitle: doneTitle, state: "pending" });
+            cellList.push({ el: cell, code: code, pendingTitle: pendingTitle, loopLabel: loopLabel, state: "pending" });
             group.append(cell);
           });
           if (!values.length) group.append(element("span", "mini-missing", "—"));
@@ -1974,7 +2002,9 @@
     if (destroyed || !duel) return;
     applyTheme(dark !== false);
 
-    const newKey = [duel.motion_version, duel.title, duel.session, duel.wet ? 1 : 0, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration, duel.ref.lap_number, duel.other.lap_number, duel.ref.part, duel.other.part, JSON.stringify([duel.ref.timing_segments, duel.other.timing_segments, duel.ref.sector_colors, duel.other.sector_colors])].join("|");
+    const newKey = [duel.motion_version, duel.title, duel.session, duel.wet ? 1 : 0, duel.lap_m, duel.ref.code, duel.other.code, duel.ref.duration, duel.other.duration, duel.ref.lap_number, duel.other.lap_number, duel.ref.part, duel.other.part,
+      duel.ref.lap_start_utc, duel.other.lap_start_utc,
+      JSON.stringify([duel.purple_holders, duel.ref.timing_segments, duel.other.timing_segments, duel.ref.sector_colors, duel.other.sector_colors])].join("|");
     if (newKey === dataKey && D) {
       return;
     }
@@ -2054,6 +2084,7 @@
         sectors: secObjs,
       });
     });
+    updateLoopProgress();
     updateMiniSectorPlayhead();
 
     function syncTcamButton() {

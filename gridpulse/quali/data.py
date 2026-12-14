@@ -4,7 +4,6 @@ From F1's archive via FastF1, or from OpenF1 when the archive won't serve it (wh
 laps come from race control's "TIME ... DELETED" messages).
 """
 
-import hashlib
 import json
 from dataclasses import dataclass, field
 
@@ -136,11 +135,9 @@ def enrich_cached_phases(q: QualiData, kind: str) -> QualiData:
                               and pd.Timestamp(r["date_start"]).date() == day), None)
                 if match is None:
                     continue
-                params = {"session_key": match["session_key"]}
-                key = hashlib.sha1(json.dumps(["race_control", params], sort_keys=True).encode()).hexdigest()[:16]
-                control = openf1.CACHE / "race_control" / f"{key}.json"
-                if control.exists():
-                    q.phase_windows = _control_phases(json.loads(control.read_text()), q.date)
+                control = openf1.cached_rows("race_control", session_key=match["session_key"])
+                if control:
+                    q.phase_windows = _control_phases(control, q.date)
                 if q.phase_windows:
                     break
             except (ValueError, KeyError, TypeError, OSError):
@@ -194,15 +191,8 @@ def shared_stages(q: QualiData, a: str, b: str) -> list[str]:
 
 
 def _openf1_cached_or_live(endpoint: str, **params) -> list[dict]:
-    key = hashlib.sha1(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()[:16]
-    cached = openf1.CACHE / endpoint / f"{key}.json"
-    if cached.exists():
-        try:
-            return json.loads(cached.read_text())
-        except (ValueError, OSError):
-            pass
     if snapshots.offline():
-        return []
+        return openf1.cached_rows(endpoint, **params) or []
     return openf1.get(endpoint, **params)
 
 
@@ -210,7 +200,7 @@ def load_quali_minisectors(q: QualiData, kind: str, *, stage: str | None = None)
     """Official FIA live-timing mini-sector segments (2048=yellow, 2049=green, 2051=purple, 2064=pit)
     for each driver's fastest valid lap in `stage` ('Q1'/'Q2'/'Q3') or overall session (`stage=None`)."""
     cols = ["Driver", "LapNumber", "Part", "LapTime", "S1", "S2", "S3",
-            "Seg1", "Seg2", "Seg3", "PurpleCount", "GreenCount", "YellowCount"]
+            "Seg1", "Seg2", "Seg3", "PurpleCount", "GreenCount", "YellowCount", "LapStartUTC", "LapStartMs"]
     if q.year < openf1.FIRST_SEASON or q.laps.empty:
         return pd.DataFrame(columns=cols)
     try:
@@ -234,8 +224,10 @@ def load_quali_minisectors(q: QualiData, kind: str, *, stage: str | None = None)
         if match is None:
             return pd.DataFrame(columns=cols)
         sk = match["session_key"]
-        drv_rows = _openf1_cached_or_live("drivers", session_key=sk)
-        lap_rows = _openf1_cached_or_live("laps", session_key=sk)
+        drv_rows, lap_rows = openf1.parallel(
+            lambda: _openf1_cached_or_live("drivers", session_key=sk),
+            lambda: _openf1_cached_or_live("laps", session_key=sk),
+        )
         if not drv_rows or not lap_rows:
             return pd.DataFrame(columns=cols)
         drivers_df = pd.DataFrame(drv_rows).drop_duplicates("driver_number")
@@ -292,9 +284,12 @@ def load_quali_minisectors(q: QualiData, kind: str, *, stage: str | None = None)
             part_val = best_row.get("Part") if "Part" in best_row and pd.notna(best_row.get("Part")) else (
                 lap_part(q, drv, int(target_ln), lap_dur)
             )
+            start_utc, start_ms = openf1.lap_start_utc(raw_hit.get("date_start"))
             records.append({
                 "Driver": drv,
                 "LapNumber": int(target_ln),
+                "LapStartUTC": start_utc,
+                "LapStartMs": start_ms,
                 "Part": part_val,
                 "LapTime": lap_dur,
                 "S1": float(best_row["S1"]) if pd.notna(best_row.get("S1")) else (
@@ -464,13 +459,19 @@ def _from_openf1(year: int, round_number: int, kind: str) -> QualiData:
     event = fastf1.get_event_schedule(year, include_testing=False).get_event_by_round(round_number)
     session = openf1.weekend_session(year, event["Session5DateUtc"], kind)
     sk = session["session_key"]
-    drivers = pd.DataFrame(openf1.get("drivers", session_key=sk)).drop_duplicates("driver_number")
+    driver_rows, result_rows, lap_rows, messages = openf1.parallel(
+        lambda: openf1.get("drivers", session_key=sk),
+        lambda: openf1.get("session_result", session_key=sk),
+        lambda: openf1.get("laps", session_key=sk),
+        lambda: openf1.get("race_control", session_key=sk),
+    )
+    drivers = pd.DataFrame(driver_rows).drop_duplicates("driver_number")
     code = dict(zip(drivers["driver_number"], drivers["name_acronym"]))
     team = dict(zip(drivers["driver_number"], drivers["team_name"]))
     colors = {code[n]: f"#{c}" if isinstance(c, str) and len(c) == 6 else FALLBACK_TEAM_COLOR
               for n, c in zip(drivers["driver_number"], drivers["team_colour"])}
 
-    result = pd.DataFrame(openf1.get("session_result", session_key=sk))
+    result = pd.DataFrame(result_rows)
     if result.empty:
         raise openf1.OpenF1Error("OpenF1 has no result for this session")
 
@@ -486,12 +487,12 @@ def _from_openf1(year: int, round_number: int, kind: str) -> QualiData:
     }).sort_values("Position", na_position="last").reset_index(drop=True)
     results["Out"] = eliminated_in(results)
 
-    raw = pd.DataFrame(openf1.get("laps", session_key=sk))
+    raw = pd.DataFrame(lap_rows)
     if raw.empty or "lap_duration" not in raw:
         raise openf1.OpenF1Error("OpenF1 has no laps for this session")
     raw = raw[raw["lap_duration"].notna()]
     t0 = pd.Timestamp(session["date_start"])
-    rc = pd.DataFrame(openf1.get("race_control", session_key=sk))
+    rc = pd.DataFrame(messages)
     deleted = openf1.deleted_lap_mask(raw, rc)
     laps = pd.DataFrame({
         "Driver": raw["driver_number"].map(code),

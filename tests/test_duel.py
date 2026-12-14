@@ -7,7 +7,8 @@ from streamlit.testing.v1 import AppTest
 from test_interactive_features import LapWeekend
 
 from gridpulse.onboard.data import DriverLap, OnboardData
-from gridpulse.onboard.duel import _live_gap, _visual_progress, build_track_duel, duel_player_html, render_duel_gif
+from gridpulse.onboard.duel import _live_gap, _visual_progress, build_track_duel, duel_player_html
+from gridpulse.onboard.duel_gif import render_duel_gif
 from gridpulse.pitwall import charts, quali_page
 from gridpulse.quali.data import QualiData
 from gridpulse.sources import openf1
@@ -71,6 +72,47 @@ def test_qualifying_model_uses_the_selected_laps_compound_and_number():
 
     ref.compound = None
     assert build_track_duel(data, n_frames=40)["ref"]["tyre"] == "?"
+
+
+def test_duel_preserves_historical_purples_on_laps_started_at_different_times(monkeypatch):
+    from types import SimpleNamespace
+
+    from gridpulse import snapshots
+    from gridpulse.onboard.data import FastF1Weekend
+
+    monkeypatch.setattr(snapshots, "offline", lambda: False)
+    weekend = FastF1Weekend.__new__(FastF1Weekend)
+    weekend._where = (2026, 20, "Q")
+    weekend._openf1 = SimpleNamespace(laps=pd.DataFrame([
+        {"name_acronym": "RUS", "lap_number": 21, "date_start": "2026-11-07T20:16:14.080Z",
+         "segments_sector_2": [2049, 2051, 2051]},
+        {"name_acronym": "NOR", "lap_number": 23, "date_start": "2026-11-07T17:17:25.586-03:00",
+         "segments_sector_2": [2049, 2049, 2051]},
+    ]))
+    corners = pd.DataFrame(columns=["Number", "Letter", "Distance", "X", "Y", "Angle"])
+    data = OnboardData("Test", "Qualifying", _circle_lap("NOR", 87.470), _circle_lap("RUS", 87.674),
+                       corners, 0.0)
+    data.ref.lap_number, data.other.lap_number = 23, 21
+    weekend._enrich_timing_segments(data)
+    duel = build_track_duel(data, n_frames=40)
+    assert duel["ref"]["lap_start_utc"] == "20:17:25"
+    assert duel["other"]["lap_start_utc"] == "20:16:14"
+    assert duel["ref"]["timing_segments"][1][2] == duel["other"]["timing_segments"][1][2] == 2051
+    assert duel["purple_holders"] == [{}, {2: 0}, {}]
+
+
+def test_purple_ownership_uses_session_order_and_only_competes_within_a_loop():
+    from gridpulse.mini_sectors import purple_holders
+
+    splits = [20, 40, 30]
+    early = (1000, splits, [[2051], [2051, 2049], []])
+    late = (81000, splits, [[2048], [2051, 2051], []])
+    assert purple_holders([early, late]) == [{}, {0: 1}, {}]
+    assert purple_holders([late, early]) == [{}, {0: 0}, {}]
+    assert purple_holders([early, late, (95000, splits, [[], [2051], []])])[1] == {0: 2}
+    for uncertain in [None, float("nan"), 1000, 1001]:
+        # Same start, missing clock or a change of order inside the sector.
+        assert purple_holders([early, (uncertain, [20, 39, 30], [[], [2051], []])])[1] == {0: None}
 
 
 def test_build_duel_rejects_missing_positions_and_keeps_minor_gap_caveat():

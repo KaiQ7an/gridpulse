@@ -8,6 +8,8 @@ throttle/brake, and race/qualifying trends are fitted to measured lap times.
 import numpy as np
 import pandas as pd
 
+from gridpulse.onboard.compare import to_seconds as _seconds
+
 G = 9.80665
 PHASES = ("Braking", "Mid-corner", "Traction", "Full throttle")
 
@@ -45,12 +47,6 @@ def delta_breakdown(aligned: pd.DataFrame) -> pd.DataFrame:
         rows.append({"Phase": name, "Gain": float(step[mask].sum()), "Metres": float(seg[mask].sum()),
                      "Share": float(seg[mask].sum()) / total_m})
     return pd.DataFrame(rows)
-
-
-def _seconds(values: pd.Series) -> np.ndarray:
-    if pd.api.types.is_timedelta64_dtype(values):
-        return values.dt.total_seconds().to_numpy()
-    return pd.to_numeric(values, errors="coerce").to_numpy(dtype=float)
 
 
 def acceleration_trace(time: pd.Series, speed: pd.Series) -> pd.DataFrame:

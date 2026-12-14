@@ -12,8 +12,8 @@ from gridpulse.onboard.compare import align, minisectors, sector_distances
 from gridpulse.onboard.duel import sector_benchmarks_from_laps
 from gridpulse.onboard.quality import comparison_issues
 from gridpulse.pitwall import charts, duel_view, event_names, onboard_page, tables, ui
-from gridpulse.pitwall.data import FIRST_SEASON, completed_races
-from gridpulse.pitwall.navigation import driver_codes, integer, select_season, url
+from gridpulse.pitwall.data import FIRST_SEASON
+from gridpulse.pitwall.navigation import cached_races, driver_codes, integer, select_event, select_season, url
 from gridpulse.quali.data import (
     SESSIONS,
     QualiData,
@@ -27,11 +27,6 @@ from gridpulse.quali.data import (
     wet_quali_stages,
 )
 from gridpulse.session import TimingUnavailable
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def cached_races(year: int) -> pd.DataFrame:
-    return completed_races(year)
 
 
 def cached_quali(year: int, round_number: int, kind: str) -> QualiData:
@@ -51,6 +46,7 @@ def _cached_quali_weather(_q: QualiData, year: int, round_number: int, kind: str
 @st.cache_data(show_spinner=False, max_entries=32)
 def _cached_quali_minisectors(_q: QualiData, year: int, round_number: int, kind: str,
                               stage: str | None) -> pd.DataFrame:
+    # Cache full UTC starts alongside the historical loop colours.
     return load_quali_minisectors(_q, kind, stage=stage)
 
 
@@ -107,27 +103,10 @@ def render() -> None:
     if races.empty:
         st.info(f"No {year} races have finished yet. Pick an earlier season.")
         st.stop()
-    labels = [
-        f"R{r.RoundNumber} · {event_names.title(year, r.EventName, getattr(r, 'Location', ''))}"
-        + (" · Sprint" if "sprint" in str(getattr(r, "EventFormat", "")).lower() else "")
-        for r in races.itertuples()
-    ]
-    if new_location and requested_round is not None and (requested_year is None or requested_year == year):
-        matches = races.index[races.RoundNumber == requested_round].tolist()
-        if matches:
-            st.session_state.q_event = int(matches[0])
-    elif "q_event" not in st.session_state and st.session_state.get("selected_race", (None,))[0] == year:
-        sel_round = st.session_state.selected_race[1]
-        matches = races.index[races.RoundNumber == sel_round].tolist()
-        if matches:
-            st.session_state.q_event = int(matches[0])
-    if st.session_state.get("q_event") not in range(len(races)):
-        st.session_state.q_event = len(races) - 1
-    st.session_state.q_location_request = location
-    i = st.sidebar.selectbox("Grand Prix", range(len(races)), index=len(races) - 1, format_func=lambda i: labels[i],
-                             key="q_event")
-    round_number = int(races.loc[i, "RoundNumber"])
-    is_sprint_weekend = "sprint" in str(races.loc[i, "EventFormat"]).lower()
+    linked_round = requested_round if new_location and requested_year in (None, year) else None
+    i = select_event(year, races, linked_round, label="Grand Prix", key="q_event")
+    round_number = int(races.iloc[i]["RoundNumber"])
+    is_sprint_weekend = "sprint" in str(races.iloc[i]["EventFormat"]).lower()
     kind = "Q"
     if is_sprint_weekend:
         if new_location and st.query_params.get("session") in ("Q", "SQ"):
@@ -148,6 +127,12 @@ def render() -> None:
                         params={"year": year, "round": round_number, **({"session": "sprint"} if kind == "SQ" else {})},
                         icon=":material/sports_score:")
     st.session_state.selected_race = (year, round_number, kind)
+    # Keep a refreshed tab on the chosen weekend, even after opening an older link.
+    current = (year, round_number, kind)
+    if location != current:
+        st.query_params.from_dict({**dict(st.query_params), "year": str(year),
+                                   "round": str(round_number), "session": kind})
+    st.session_state.q_location_request = current
     if not sprint_rows.empty:
         sq_links = []
         for sr in sprint_rows.itertuples():
@@ -253,8 +238,10 @@ def render() -> None:
                 required=True, label_visibility="collapsed",
             )
         if sec_view == "Mini-sector board" and has_ms:
-            scope_lbl = sector_stage if base_part else "fastest qualifying lap"
-            ui.note(f"Official FIA live-timing mini-sector loops and sector splits on each driver's {scope_lbl}. Click any row to load into the 3D duel.")
+            scope_lbl = f"fastest {sector_stage} lap" if base_part else "fastest qualifying lap"
+            ui.note(f"Mini-sector colours show what was recorded on each driver's {scope_lbl}. "
+                    "The latest purple in each column stays purple. Earlier records turn green. "
+                    "Click any row to load it into the 3D duel.")
             pos_map = {str(r.Driver): int(r.Position) for r in results.itertuples() if pd.notna(r.Position)}
             tables.quali_minisector_board(ms_df, stage_drivers, q.team_colors, names=names,
                                           compare_urls=compare_urls, selected=(current_a, current_b),

@@ -39,9 +39,16 @@ from gridpulse.pitwall import (
     ui,
     views,
 )
-from gridpulse.pitwall.data import FIRST_SEASON, RaceData, completed_races, lap_clock, load_race
+from gridpulse.pitwall.data import FIRST_SEASON, RaceData, lap_clock, load_race
 from gridpulse.pitwall.events import fastest_lap_candidates, fastest_sectors, neutralised_banner
-from gridpulse.pitwall.navigation import driver_codes, integer, replay_params, select_season
+from gridpulse.pitwall.navigation import (
+    cached_races,
+    default_round,
+    driver_codes,
+    integer,
+    replay_params,
+    select_season,
+)
 from gridpulse.pitwall.replay_navigation import VIEWS
 from gridpulse.pitwall.timeline import event_timeline, known_events
 from gridpulse.pitwall.timing import format_lap_time, neutralised_periods, timing_tower
@@ -51,11 +58,6 @@ from gridpulse.session import TimingUnavailable
 from gridpulse.sources.weather import rain_at
 
 SPEEDS = {"1×": 2.0, "2×": 1.0, "4×": 0.5}  # seconds per lap
-
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def cached_races(year: int) -> pd.DataFrame:
-    return completed_races(year)
 
 
 def cached_race(year: int, round_number: int, kind: str = "R") -> RaceData:
@@ -134,7 +136,7 @@ def choose_race() -> tuple[int, int, str]:
         for r in races.itertuples()
     }
     if ss.get("race_pick") not in rounds:
-        ss.race_pick = rounds[-1]  # the latest race
+        ss.race_pick = default_round(year, rounds)
     round_number = st.sidebar.selectbox("Grand Prix", rounds, format_func=labels.get, key="race_pick")
     if use_saved:
         archive.caption("Saved races open without a download. Check latest races for the full calendar.")

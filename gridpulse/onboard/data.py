@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import cached_property
 
 import fastf1
 import pandas as pd
@@ -47,6 +48,8 @@ class DriverLap:
     team_color: str = FALLBACK_TEAM_COLOR
     timing_segments: tuple = ()
     racing_number: str | None = None
+    lap_start_utc: str | None = None
+    lap_start_ms: int | None = None
 
 
 @dataclass
@@ -211,6 +214,7 @@ class FastF1Weekend:
                     hit = mine[(mine["lap_duration"] - dur).abs() < 0.005]
                 if not hit.empty:
                     row = hit.iloc[0]
+                    dl.lap_start_utc, dl.lap_start_ms = openf1.lap_start_utc(row.get("date_start"))
                     dl.timing_segments = tuple(
                         tuple(int(v) if pd.notna(v) else None for v in values)
                         if isinstance(values, (tuple, list)) else ()
@@ -286,12 +290,20 @@ class OpenF1Weekend:
                              "LapTime": pd.to_timedelta(mine["lap_duration"], unit="s"),
                              "Compound": compounds, "TyreLife": ages}).sort_values("Lap")
 
+    @cached_property
+    def _stints_by_driver(self) -> dict[int, list[tuple[int, int, str, float]]]:
+        """Index the weekend once, preserving the feed's order for overlapping stints."""
+        by_driver = {}
+        for stint in self.stints.itertuples():
+            by_driver.setdefault(stint.driver_number, []).append(
+                (stint.lap_start, stint.lap_end, stint.compound, stint.tyre_age_at_start)
+            )
+        return by_driver
+
     def tyre_info(self, driver_number: int, lap_number: int) -> tuple[str, float]:
-        stints = self.stints[self.stints["driver_number"] == driver_number] if not self.stints.empty else self.stints
-        for stint in stints.itertuples():
-            if stint.lap_start <= lap_number <= stint.lap_end:
-                age = stint.tyre_age_at_start
-                return stint.compound, age + lap_number - stint.lap_start + 1 if pd.notna(age) else float("nan")
+        for start, end, compound, age in self._stints_by_driver.get(driver_number, ()):
+            if start <= lap_number <= end:
+                return compound, age + lap_number - start + 1 if pd.notna(age) else float("nan")
         return "UNKNOWN", float("nan")
 
     def lap(self, driver: str, lap_number: int | None = None) -> DriverLap:
@@ -305,6 +317,7 @@ class OpenF1Weekend:
             raise ValueError(f"{driver}{label} has no valid timed lap in this session")
         lap = mine.loc[mine["lap_duration"].idxmin()]
         compound, age = self.tyre_info(lap["driver_number"], lap["lap_number"])
+        start_utc, start_ms = openf1.lap_start_utc(lap.get("date_start"))
         sec = lambda k: pd.to_timedelta(lap[k], unit="s") if pd.notna(lap[k]) else pd.NaT  # noqa: E731
         return DriverLap(
             driver=driver,
@@ -319,6 +332,8 @@ class OpenF1Weekend:
             ),
             team_color=team_color(lap.get("team_colour")),
             racing_number=str(int(lap["driver_number"])),
+            lap_start_utc=start_utc,
+            lap_start_ms=start_ms,
             timing_segments=tuple(
                 tuple(int(v) if pd.notna(v) else None for v in values)
                 if isinstance(values, (tuple, list)) else ()

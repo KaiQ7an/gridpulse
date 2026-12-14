@@ -4,7 +4,8 @@ import streamlit as st
 
 from gridpulse.onboard.charts import raw_telemetry_figure
 from gridpulse.onboard.data import OnboardData
-from gridpulse.onboard.duel import build_track_duel, render_duel_gif
+from gridpulse.onboard.duel import build_track_duel
+from gridpulse.onboard.duel_gif import render_duel_gif
 from gridpulse.onboard.duel_player import render_component
 from gridpulse.pitwall import charts, ui
 

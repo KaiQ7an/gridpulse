@@ -64,6 +64,22 @@ def test_qualifying_page():
     at.run()
     assert not at.exception
     assert "Classification" in page_text(at)
+    assert at.session_state["selected_race"] == (2026, 1, "Q")
+    assert at.query_params["round"] == "1"
+
+
+def test_qualifying_round_survives_new_link_manual_change_and_refresh():
+    at = AppTest.from_string("from gridpulse.pitwall import quali_page\nquali_page.render()", default_timeout=60)
+    at.query_params.update(year="2026", round="23", drivers="VER,HAD")
+    at.run()
+    assert not at.exception and at.session_state["selected_race"] == (2026, 23, "Q")
+    at.selectbox(key="q_event").set_value(19).run()
+    assert not at.exception and at.session_state["selected_race"] == (2026, 20, "Q")
+    assert at.query_params["round"] == "20" and at.query_params["drivers"] == "VER,HAD"
+    again = AppTest.from_string("from gridpulse.pitwall import quali_page\nquali_page.render()", default_timeout=60)
+    again.query_params.update(at.query_params)
+    again.run()
+    assert not again.exception and again.session_state["selected_race"] == (2026, 20, "Q")
 
 
 def test_onboard_page_offline_says_why():
@@ -78,6 +94,17 @@ def test_onboard_page_offline_says_why():
     at.run()
     assert not at.exception
     assert any("offline" in w.value for w in at.warning)
+    assert at.session_state["selected_race"] == (2026, 1, "R")
+
+
+@pytest.mark.parametrize("page", ["quali_page.render", "onboard_page.render", "app.choose_race"])
+def test_weekend_picker_inherits_the_current_round(page):
+    source = f"from gridpulse.pitwall import {page.split('.')[0]}\n{page}()"
+    at = AppTest.from_string(source, default_timeout=60)
+    at.session_state["selected_year"] = 2026
+    at.session_state["selected_race"] = (2026, 20, "Q")
+    at.run()
+    assert not at.exception and at.session_state["selected_race"][:2] == (2026, 20)
 
 
 def test_about_page_links_to_featured_races():

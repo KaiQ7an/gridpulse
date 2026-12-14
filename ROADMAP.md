@@ -8,9 +8,8 @@ pace, tyres and strategy as the race unfolds. It is built in layers, each useful
 - [x] Clean-lap filter (pit laps, SC/VSC/yellow, inaccurate laps, 107% outliers)
 - [x] Fuel correction and per-stint degradation fit
 - [x] Pace and degradation charts, CSV export, unit tests, CI
-- [ ] Separate track evolution from tyre wear (compare drivers on different tyre ages in the same laps)
-- [ ] Run across a whole season and compare circuits (the Circuits page compares results, not
-      degradation, yet)
+- [x] Separate track evolution from tyre wear (compare drivers on different tyre ages in the same laps)
+- [x] Run across a whole season and compare circuits (season-wide dry-tyre degradation & track-evolution comparison across circuits in CLI and on the Circuits page)
 
 ## 2. `onboard`: teammate telemetry comparison (done)
 

@@ -14,7 +14,8 @@ import re
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -28,7 +29,10 @@ FIRST_SEASON = 2023  # OpenF1 has data from the 2023 season on
 HEADERS = {"User-Agent": "GridPulse/0.1 (+https://github.com/KaiQ7an/gridpulse)"}
 CACHE = CACHE_DIR / "openf1"
 _last_call = 0.0
+_retry_at = 0.0
 _RATE_LOCK = threading.Lock()
+_PENDING_LOCK = threading.Lock()
+_PENDING: dict[Path, Future[str]] = {}
 MIN_INTERVAL = 0.35  # seconds between request starts: OpenF1's public limit is 3 requests a second
 _DEFAULT_GET = requests.get
 _HTTP = requests.Session()
@@ -37,11 +41,14 @@ _HTTP = requests.Session()
 def _reserve_slot() -> None:
     """Wait for this thread's turn, so concurrent requests still *start* at most 3 a second."""
     global _last_call
-    with _RATE_LOCK:
-        start = max(time.monotonic(), _last_call + MIN_INTERVAL)
-        _last_call = start
-    wait = start - time.monotonic()
-    if wait > 0:
+    while True:
+        with _RATE_LOCK:
+            now = time.monotonic()
+            wait = max(_last_call + MIN_INTERVAL, _retry_at) - now
+            if wait <= 0:
+                _last_call = now
+                return
+        # Another request may receive a 429 while this worker is waiting.
         time.sleep(wait)
 
 
@@ -73,13 +80,27 @@ def request_headers(api_key: str | None = None) -> dict[str, str]:
     return {**HEADERS, "Authorization": f"Bearer {token}"} if token else HEADERS
 
 
-def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str | None = None, **params) -> list[dict]:
-    """GET an OpenF1 endpoint, politely rate-limited, cached on disk (`refresh` skips the cached copy)."""
+def _cache_path(endpoint: str, params: dict) -> Path:
     key = hashlib.sha1(json.dumps([endpoint, params], sort_keys=True).encode()).hexdigest()[:16]
-    path = CACHE / endpoint / f"{key}.json"
-    if cache and not refresh and path.exists():
-        return json.loads(path.read_text())
+    return CACHE / endpoint / f"{key}.json"
 
+
+def _read_cache(path: Path) -> tuple[list[dict], str] | None:
+    try:
+        payload = path.read_text()
+        return json.loads(payload), payload
+    except (OSError, ValueError):
+        return None
+
+
+def cached_rows(endpoint: str, **params) -> list[dict] | None:
+    """Read an existing response without a network call, including legacy cache keys."""
+    cached = _read_cache(_cache_path(endpoint, params))
+    return cached[0] if cached else None
+
+
+def _download(endpoint: str, params: dict, api_key: str | None) -> list[dict]:
+    global _retry_at
     headers = request_headers(api_key)
     for attempt in range(6):
         _reserve_slot()
@@ -87,22 +108,67 @@ def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str |
             resp = _http_get(API + endpoint, params=params, headers=headers, timeout=30)
         except requests.RequestException as exc:
             raise OpenF1Error(f"couldn't reach OpenF1 ({exc.__class__.__name__})") from None
-        if resp.status_code == 429:  # rate limited: back off and retry
-            time.sleep(2 * (attempt + 1))
+        if resp.status_code == 429:
+            delay = resp.headers.get("Retry-After", "")
+            seconds = int(delay) if delay.isdecimal() else 2 * (attempt + 1)
+            with _RATE_LOCK:
+                _retry_at = max(_retry_at, time.monotonic() + seconds)
             continue
         if resp.status_code == 404:
             return []
         if not resp.ok:
             raise OpenF1Error(f"OpenF1 {endpoint} returned HTTP {resp.status_code}")
-        data = resp.json()
-        if cache and data:  # an empty answer may just mean "not published yet": ask again next time
-            path.parent.mkdir(parents=True, exist_ok=True)
-            # Write then rename, so a concurrent reader never sees half a file.
-            tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
-            tmp.write_text(json.dumps(data))
-            tmp.replace(path)
-        return data
+        return resp.json()
     raise OpenF1Error(f"OpenF1 {endpoint} kept rate-limiting us; try again in a minute")
+
+
+def get(endpoint: str, cache: bool = True, refresh: bool = False, api_key: str | None = None, **params) -> list[dict]:
+    """Coalesce simultaneous archive misses. Live polling and explicit refreshes always fetch."""
+    if not cache:
+        return _download(endpoint, params, api_key)
+    path = _cache_path(endpoint, params)
+    pending = Future()
+    if not refresh:
+        with _PENDING_LOCK:
+            active = _PENDING.setdefault(path, pending)
+        if active is not pending:
+            # Each caller gets independent rows, even when a page mutates nested segments.
+            return json.loads(active.result())
+    try:
+        if not refresh and (cached := _read_cache(path)) is not None:
+            rows, payload = cached
+            pending.set_result(payload)
+            return rows
+        rows = _download(endpoint, params, api_key)
+        payload = json.dumps(rows)
+        if rows:  # An empty response may mean the data is still being published.
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(f".{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp.write_text(payload)
+                tmp.replace(path)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise
+        pending.set_result(payload)
+        return rows
+    except BaseException as exc:
+        pending.set_exception(exc)
+        raise
+    finally:
+        if not refresh:
+            with _PENDING_LOCK:
+                del _PENDING[path]
+
+
+def _session_on_day(sessions: list[dict], day, name: str) -> dict | None:
+    for session in sessions:
+        if session.get("is_cancelled") or session.get("session_name", name) != name:
+            continue
+        start = pd.Timestamp(session["date_start"])
+        if (start.tz_convert("UTC") if start.tzinfo else start).date() == day:
+            return session
+    return None
 
 
 def find_session(year: int, race_date_utc: pd.Timestamp, session_name: str = "Race", *,
@@ -110,19 +176,23 @@ def find_session(year: int, race_date_utc: pd.Timestamp, session_name: str = "Ra
     """The OpenF1 session that starts on the same UTC day as the race in FastF1's schedule."""
     if year < FIRST_SEASON:
         raise OpenF1Error(f"OpenF1 starts in {FIRST_SEASON}")
-    day = pd.Timestamp(race_date_utc).tz_localize(None).normalize() if pd.Timestamp(race_date_utc).tzinfo \
-        else pd.Timestamp(race_date_utc).normalize()
+    day = pd.to_datetime(race_date_utc, utc=True).date()
     # The season's session list only grows, so the cached copy does until it lacks this day.
     for refresh in (False, True):
-        for s in get("sessions", refresh=refresh, api_key=api_key, year=year, session_name=session_name):
-            start = pd.Timestamp(s["date_start"]).tz_convert(None).normalize()
-            if start == day and not s.get("is_cancelled"):
-                return s
+        sessions = get("sessions", refresh=refresh, api_key=api_key, year=year, session_name=session_name)
+        if match := _session_on_day(sessions, day, session_name):
+            return match
     raise OpenF1Error(f"OpenF1 has no {session_name} on {day:%Y-%m-%d}")
 
 
 def _utc(series) -> pd.Series:
     return pd.to_datetime(series, utc=True, format="ISO8601").dt.tz_convert(None)
+
+
+def lap_start_utc(date_start) -> tuple[str | None, int | None]:
+    """Approximate UTC lap start for display alongside historical loop colours."""
+    start = pd.to_datetime(date_start, utc=True, format="ISO8601", errors="coerce")
+    return (start.strftime("%H:%M:%S"), start.value // 1_000_000) if pd.notna(start) else (None, None)
 
 
 def _in_force(sc: bool, vsc: bool, red: bool, yellow: set) -> set[str]:
@@ -488,9 +558,11 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
             kw = {"cache": cache_dynamic, "refresh": refresh} if dynamic else {}
             return lambda: get(endpoint, api_key=api_key, session_key=sk, **kw)
 
-        meetings, driver_rows, *rows = parallel(
+        meetings, driver_rows, grid, *rows = parallel(
             lambda: get("meetings", api_key=api_key, meeting_key=session["meeting_key"]),
-            fetch("drivers", dynamic=False), fetch("laps"), fetch("stints"), fetch("pit"),
+            fetch("drivers", dynamic=False),
+            lambda: starting_grid(session, session_name, api_key=api_key),
+            fetch("laps"), fetch("stints"), fetch("pit"),
             fetch("session_result"), fetch("race_control"), fetch("weather"), fetch("team_radio"), fetch("position"))
         meeting = (meetings or [{}])[0]
         drivers = pd.DataFrame(driver_rows).drop_duplicates("driver_number")
@@ -596,8 +668,6 @@ def race_parts(year: int, race_date_utc, session_name: str = "Race", *,
         if "grid" not in bucket:
             bucket["grid"] = starting_grid(session, session_name, api_key=api_key)
         grid = bucket["grid"]
-    else:
-        grid = starting_grid(session, session_name, api_key=api_key)
     results["GridPosition"] = pd.to_numeric(results["DriverNumber"], errors="coerce").map(grid)
     results = results.sort_values("Position", na_position="last").reset_index(drop=True)
 
@@ -772,16 +842,50 @@ ONBOARD_SESSION_NAMES = {
 }
 
 
+def _weekend_match(sessions: list[dict], day, names: list[str]) -> dict | None:
+    race = _session_on_day(sessions, day, "Race")
+    if race is None:
+        return None
+    meeting = {s["session_name"]: s for s in sessions
+               if s["meeting_key"] == race["meeting_key"] and not s.get("is_cancelled")}
+    return next((meeting[name] for name in names if name in meeting), None)
+
+
+def _cached_weekend_session(year: int, day, names: list[str]) -> dict | None:
+    """Older caches stored the races by year and the remaining sessions by meeting."""
+    races = cached_rows("sessions", year=year, session_name="Race")
+    race = _session_on_day(races or [], day, "Race")
+    if race is None or "Race" in names:
+        return race
+    for name in names:
+        rows = cached_rows("sessions", meeting_key=race["meeting_key"], session_name=name)
+        for row in rows or []:
+            if not row.get("is_cancelled"):
+                return row
+    return None
+
+
 def weekend_session(year: int, race_date_utc, kind: str) -> dict:
-    """Any session of the race weekend (qualifying, sprint, practice...) by FastF1-style code."""
-    race = find_session(year, race_date_utc)
+    """Resolve a weekend in one season lookup shared with qualifying weather and mini-sectors."""
+    if year < FIRST_SEASON:
+        raise OpenF1Error(f"OpenF1 starts in {FIRST_SEASON}")
+    day = pd.to_datetime(race_date_utc, utc=True).date()
     name = ONBOARD_SESSION_NAMES[kind]
     names = [name, "Sprint Shootout"] if kind == "SQ" else [name]
-    for n in names:
-        found = get("sessions", meeting_key=race["meeting_key"], session_name=n)
-        if found:
-            return found[0]
-    raise OpenF1Error(f"OpenF1 has no {name} at this event")
+    season = cached_rows("sessions", year=year)
+    if season is not None:
+        match = _weekend_match(season, day, names)
+    else:
+        match = _cached_weekend_session(year, day, names)
+    if match:
+        return match
+
+    # A cached schedule may predate a meeting. Check the server once on a miss.
+    sessions = get("sessions", year=year, refresh=season is not None)
+    match = _weekend_match(sessions, day, names)
+    if match is None:
+        raise OpenF1Error(f"OpenF1 has no {name} for the race on {day:%Y-%m-%d}")
+    return match
 
 
 def session_laps(session_key: int) -> pd.DataFrame:
