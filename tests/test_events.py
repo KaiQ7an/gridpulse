@@ -163,3 +163,16 @@ def test_places_gained_on_the_lap_and_against_the_grid():
     assert places_gained(race, timing_tower(laps, 4, {"D"}), 4) == {"B": 1, "A": -1, "C": 0}
     # Lap 1 against the grid; D started from the pit lane (0) and has no arrow.
     assert places_gained(race, timing_tower(laps, 1, {"D"}), 1) == {"A": 1, "B": -1, "C": 0}
+
+
+def test_sector_leaders_follow_replay_lap_without_future_results():
+    from gridpulse.pitwall.events import fastest_lap_candidates, rank_sectors
+
+    laps = pd.DataFrame(car("A", [80, 80, 80]) + car("B", [80, 80, 80]))
+    laps["Sector1Time"] = pd.to_timedelta([20, 25, 24, 20, 26, 23], unit="s")
+    for lap, winner in [(2, "A"), (3, "B"), (2, "A")]:
+        timed = fastest_lap_candidates(laps[laps.LapNumber <= lap])
+        first, second, third = rank_sectors(timed, 3)
+        assert first[0][0] == winner
+        assert all(number <= lap for _, _, number in first)
+        assert second == third == []

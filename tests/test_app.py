@@ -29,6 +29,24 @@ def replay(**link) -> AppTest:
     return at.run()
 
 
+def test_home_formula_one_link_starts_spoiler_free_and_allows_progress():
+    def open_replay():
+        from gridpulse.pitwall.app import race_page
+
+        race_page()
+
+    at = AppTest.from_function(open_replay, default_timeout=60)
+    at.query_params.update(mode="replay", view="Strategy")
+    at.run()
+    assert not at.exception
+    assert at.toggle(key="no_spoilers").value
+    assert at.slider(key="lap").value == 1
+    assert at.segmented_control(key="view_primary").value == "Strategy"
+    at.slider(key="lap").set_value(2).run()
+    assert not at.exception
+    assert at.slider(key="lap").value == 2
+
+
 def test_a_link_opens_that_race():
     at = replay(year="2026", round="15")
     assert not at.exception
@@ -295,3 +313,14 @@ def test_the_old_entry_point_still_starts_the_app():
     at.run()
     assert not at.exception
     assert "Azerbaijan Grand Prix" in page_text(at)
+
+
+def test_qualifying_auxiliary_data_tracks_snapshot_revision(monkeypatch):
+    from gridpulse.pitwall import quali_page as page
+
+    monkeypatch.setattr(page, "load_quali_weather", lambda q, kind: q)
+    monkeypatch.setattr(page, "load_quali_minisectors", lambda q, kind, stage: q)
+    for loader, extra in [(page._cached_quali_weather, ()), (page._cached_quali_minisectors, ("Q1",))]:
+        args = (2026, 1, "Q", *extra)
+        assert loader("original", *args, ("test-v1",)) == "original"
+        assert loader("updated", *args, ("test-v2",)) == "updated"

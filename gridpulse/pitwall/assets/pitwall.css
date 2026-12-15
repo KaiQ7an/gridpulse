@@ -612,8 +612,8 @@ section[data-testid="stMain"] [data-testid="stPageLink-NavLink"]:hover {
 
 .pl-ms-row {
   display: grid;
-  grid-template-columns: 20px minmax(64px, 0.72fr) repeat(3, minmax(116px, 1.35fr));
-  gap: 8px; min-width: 465px; align-items: center;
+  grid-template-columns: 30px minmax(74px, 0.72fr) repeat(3, minmax(116px, 1.35fr));
+  gap: 8px; min-width: 496px; align-items: center;
   padding: 5.5px 6px;
   border-bottom: 1px solid rgba(128,128,128,0.13);
   font-size: 0.78rem; line-height: 1.2;
@@ -671,8 +671,8 @@ a.pl-ms-row.selected, div.pl-ms-row.selected {
 .ms-led.pit { background: repeating-linear-gradient(135deg, #64748b 0 2px, rgba(100,116,139,0.25) 2px 4px); }
 .ms-led.empty { background: rgba(128,128,128,0.14); box-shadow: none; }
 @container (max-width: 560px) {
-  .pl-ms-row { grid-template-columns: 18px minmax(56px, 0.65fr) repeat(3, minmax(104px, 1.3fr));
-    min-width: 420px; gap: 6px; padding: 5px 4px; }
+  .pl-ms-row { grid-template-columns: 30px minmax(74px, 0.65fr) repeat(3, minmax(104px, 1.3fr));
+    min-width: 448px; gap: 6px; padding: 5px 4px; }
   .pl-ms-row .ms-hsec .ms-cnt { display: none; }
   .pl-ms-legend { gap: 5px 10px; font-size: 0.66rem; }
 }

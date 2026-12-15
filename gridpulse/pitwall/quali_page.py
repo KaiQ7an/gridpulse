@@ -29,23 +29,19 @@ from gridpulse.quali.data import (
 from gridpulse.session import TimingUnavailable
 
 
-def cached_quali(year: int, round_number: int, kind: str) -> QualiData:
-    return _cached_quali(year, round_number, kind, snapshots.revision(year))
-
-
 @st.cache_resource(show_spinner=False, max_entries=6)
-def _cached_quali(year: int, round_number: int, kind: str, revision: tuple) -> QualiData:
+def cached_quali(year: int, round_number: int, kind: str, revision: tuple) -> QualiData:
     return load_quali(year, round_number, kind)
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
-def _cached_quali_weather(_q: QualiData, year: int, round_number: int, kind: str) -> pd.DataFrame:
+def _cached_quali_weather(_q: QualiData, year: int, round_number: int, kind: str, revision: tuple) -> pd.DataFrame:
     return load_quali_weather(_q, kind)
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
 def _cached_quali_minisectors(_q: QualiData, year: int, round_number: int, kind: str,
-                              stage: str | None) -> pd.DataFrame:
+                              stage: str | None, revision: tuple) -> pd.DataFrame:
     # Cache full UTC starts alongside the historical loop colours.
     return load_quali_minisectors(_q, kind, stage=stage)
 
@@ -145,7 +141,8 @@ def render() -> None:
 
     with st.spinner("Loading the session. The first load takes up to a minute; after that it's cached."):
         try:
-            q = cached_quali(year, round_number, kind)
+            revision = snapshots.revision(year)
+            q = cached_quali(year, round_number, kind, revision)
         except TimingUnavailable as exc:
             st.warning(str(exc), icon=":material/cloud_off:")
             st.stop()
@@ -158,7 +155,7 @@ def render() -> None:
               f"{q.date:%-d %B %Y} · data: {q.source}")
     ideal = ideal_laps(q.laps)
     results = q.results
-    q_weather = _cached_quali_weather(q, q.year, q.round_number, kind)
+    q_weather = _cached_quali_weather(q, q.year, q.round_number, kind, revision)
     in_sess_wx = (q_weather[q_weather["Minute"] >= 0]
                   if not q_weather.empty and (q_weather["Minute"] >= 0).any() else q_weather)
     wet_tyres_in_quali = ("Compound" in q.laps
@@ -226,7 +223,7 @@ def render() -> None:
             stage_ideal = ideal
             stage_drivers = order if everyone else order[:10]
 
-        ms_df = _cached_quali_minisectors(q, q.year, q.round_number, kind, base_part)
+        ms_df = _cached_quali_minisectors(q, q.year, q.round_number, kind, base_part, revision)
         has_ms = not ms_df.empty
         sec_view = "Sector heatmap"
         if has_ms:

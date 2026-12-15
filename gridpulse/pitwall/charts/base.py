@@ -39,32 +39,30 @@ def _line_styles(focus: list[str], colors: dict[str, str]) -> dict[str, dict]:
 
 
 def _driver_lines(df: pd.DataFrame, y: str, focus, colors, hover: str) -> go.Figure:
-    fig = go.Figure()
     styles = _line_styles(focus, colors)
-    others = [d for d in df["Driver"].unique() if d not in styles]
-    for driver in others + list(styles):  # focus drivers drawn last, on top
-        d = df[df["Driver"] == driver].sort_values("LapNumber")
-        if d.empty:
+    # Group once, preserving first appearance and drawing focused drivers on top.
+    groups = {driver: rows for driver, rows in df.groupby("Driver", sort=False, observed=True)}
+    traces, labels = [], []
+    for driver in [d for d in groups if d not in styles] + list(styles):
+        if driver not in groups:
             continue
+        rows = groups[driver]
+        if not rows["LapNumber"].is_monotonic_increasing:
+            rows = rows.sort_values("LapNumber", kind="stable")
+        x, values = rows["LapNumber"].to_numpy(), rows[y].to_numpy()
         is_focus = driver in styles
-        fig.add_trace(
-            go.Scatter(
-                x=d["LapNumber"],
-                y=d[y],
-                mode="lines",
-                name=driver,
-                line=styles[driver] if is_focus else {"color": CONTEXT_GREY, "width": 1},
-                showlegend=is_focus,
-                hovertemplate=f"<b>{driver}</b><br>Lap %{{x}}<br>{hover}<extra></extra>",
-            )
-        )
-        if is_focus:  # label the end of each focus line so identity isn't colour-only
-            last = d.iloc[-1]
-            fig.add_annotation(
-                x=last["LapNumber"], y=last[y], text=driver, showarrow=False, xanchor="left", xshift=6,
+        traces.append(dict(
+            type="scatter", x=x, y=values, mode="lines", name=driver,
+            line=styles[driver] if is_focus else {"color": CONTEXT_GREY, "width": 1},
+            showlegend=is_focus,
+            hovertemplate=f"<b>{driver}</b><br>Lap %{{x}}<br>{hover}<extra></extra>",
+        ))
+        if is_focus:
+            labels.append(dict(
+                x=x[-1], y=values[-1], text=driver, showarrow=False, xanchor="left", xshift=6,
                 font=dict(size=11, color=styles[driver]["color"]),
-            )
-    return fig
+            ))
+    return go.Figure(data=traces, layout=dict(annotations=labels))
 
 
 def _spread_end_labels(fig: go.Figure, y_span: float, min_px: float = 15, height: int = HEIGHT) -> None:

@@ -40,7 +40,8 @@ from gridpulse.pitwall import (
     views,
 )
 from gridpulse.pitwall.data import FIRST_SEASON, RaceData, lap_clock, load_race
-from gridpulse.pitwall.events import fastest_lap_candidates, fastest_sectors, neutralised_banner
+from gridpulse.pitwall.events import fastest_lap_candidates, neutralised_banner, rank_sectors
+from gridpulse.pitwall.events import fastest_sectors as fastest_sectors
 from gridpulse.pitwall.navigation import (
     cached_races,
     default_round,
@@ -85,9 +86,19 @@ def apply_link() -> None:
     ss = st.session_state
     params = st.query_params
     wanted = tuple(sorted(dict(params).items()))
-    if not params.get("year") or ss.get("link_applied") == wanted:
+    if not params or ss.get("link_applied") == wanted:
         return
     ss.link_applied = wanted
+    # Home opens the default race without naming a season or round.
+    if "year" not in params and "round" not in params and params.get("mode") == "replay":
+        ss.no_spoilers = True
+        ss.playing = False
+        ss.pop("race_key", None)
+        if params.get("view") in VIEWS:
+            ss.view = params["view"]
+        return
+    if not params.get("year"):
+        return
     try:
         year = int(params["year"])
         round_number = int(params["round"]) if params.get("round") else None
@@ -270,7 +281,7 @@ def _wind_compass(deg) -> tuple[str, str]:
 
 
 def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: int,
-                 names: dict[str, str] | None = None) -> None:
+                 names: dict[str, str] | None = None) -> list[list[tuple[str, float, int]]]:
     leader = tower.loc[0, "Driver"]
     status = race.lap_status.get(lap, "Unknown")
     lead_time = race.lead_times.get(lap)
@@ -294,7 +305,8 @@ def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: i
             small=f"L{int(fastest['LapNumber'])}" if fastest is not None else "",
         ),
     ]
-    details = ui.sector_stats(fastest_sectors(laps, top=3), race.team_colors, include_empty=True, names=names)
+    sectors = rank_sectors(timed, top=3)
+    details = ui.sector_stats(sectors, race.team_colors, include_empty=True, names=names)
     if weather is not None:
         t_val = weather.get("TrackTemp")
         t_sub = ""
@@ -319,6 +331,7 @@ def status_strip(race: RaceData, laps: pd.DataFrame, tower: pd.DataFrame, lap: i
     else:
         details.append(ui.stat("Weather", "Unavailable"))
     ui.replay_status(stats, details)
+    return sectors
 
 
 def rain_stat(race: RaceData, lap: int, track_wet: bool | None) -> str:
@@ -380,6 +393,13 @@ def _tower_for(race: RaceData, lap: int) -> pd.DataFrame:
             cache.pop(next(iter(cache)))
         cache[key] = timing_tower(race.laps, lap, race.retired, race.entrants, official=not race.is_live, stops=race.stops)
     return cache[key]
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def render_circuit(track: dict) -> None:
+    """Replay the static Plotly element until the track geometry changes."""
+    st.plotly_chart(charts.circuit_map(track), width="stretch", key="chart_circuit",
+                    config={"displayModeBar": False, "staticPlot": True})
 
 
 def race_view(race: RaceData) -> None:
@@ -469,7 +489,7 @@ def race_view(race: RaceData) -> None:
             '<b>SC / VSC</b>: safety car / virtual safety car. Cars on track slow down, '
             'so a pit stop usually costs less time relative to them.</p>'
             '<p>Play advances timing and data lap by lap; this replay does not contain race video.</p></details></div>')
-    status_strip(race, laps, tower, lap, names=display_names)
+    sectors = status_strip(race, laps, tower, lap, names=display_names)
     with st.expander("Race event timeline", expanded=False):
         events = known_events(race.events, lap, ss.no_spoilers)
         action = event_timeline(events, lap, race.total_laps, ss.no_spoilers, key=f"timeline-{ss.race_key}")
@@ -505,10 +525,9 @@ def race_view(race: RaceData) -> None:
             ui.label(f"Circuit · {race.location}")
             map_col, list_col = st.columns([3, 2], gap="small")
             with map_col:
-                st.plotly_chart(charts.circuit_map(race.track), width="stretch", key="chart_circuit",
-                                config={"displayModeBar": False, "staticPlot": True})
+                render_circuit(race.track)
             with list_col:
-                ui.sector_list(fastest_sectors(laps, top=2), race.team_colors, names=display_names)
+                ui.sector_list([ranking[:2] for ranking in sectors], race.team_colors, names=display_names)
 
     with left, st.expander('Read the timing tower · names, tyres & gaps'):
         st.caption('Gap: seconds behind the leader. Interval: seconds behind the next car. '

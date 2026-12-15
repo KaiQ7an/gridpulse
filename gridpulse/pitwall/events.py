@@ -32,17 +32,21 @@ def fastest_lap_candidates(laps: pd.DataFrame) -> pd.DataFrame:
 
 def fastest_sectors(laps: pd.DataFrame, top: int = 5) -> list[list[tuple[str, float, int]]]:
     """For sectors 1, 2 and 3: the `top` drivers' best times so far as (driver, seconds, lap), fastest first."""
-    candidates = fastest_lap_candidates(laps)
+    return rank_sectors(fastest_lap_candidates(laps), top)
+
+
+def rank_sectors(candidates: pd.DataFrame, top: int) -> list[list[tuple[str, float, int]]]:
+    """Rank already filtered laps, sharing the fastest-lap eligibility rules."""
     out = []
     for col in ("Sector1Time", "Sector2Time", "Sector3Time"):
         if col not in candidates:
             out.append([])
             continue
-        ok = candidates.dropna(subset=[col])
+        ok = candidates[["Driver", "LapNumber", col]].dropna(subset=[col])
         secs = ok[col].dt.total_seconds()
         ok = ok[secs >= 0.85 * secs.median()]  # drop glitches, as for laps
         best = ok.sort_values(col).drop_duplicates("Driver").head(top)
-        out.append([(r.Driver, r[col].total_seconds(), int(r.LapNumber)) for _, r in best.iterrows()])
+        out.append([(driver, time.total_seconds(), int(lap)) for driver, lap, time in best.itertuples(index=False, name=None)])
     return out
 
 
