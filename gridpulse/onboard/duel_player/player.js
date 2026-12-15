@@ -140,8 +140,9 @@
   }
 
   function fmt(s) {
-    const m = Math.floor(s / 60);
-    const r = (s - m * 60).toFixed(3).padStart(6, "0");
+    const ms = Math.round(s * 1000);
+    const m = Math.floor(ms / 60000);
+    const r = ((ms % 60000) / 1000).toFixed(3).padStart(6, "0");
     return m + ":" + r;
   }
 
@@ -202,6 +203,7 @@
   }
 
   function snapCamera(t) {
+    lastTs = null;
     if (!D) return;
     const p = duelMotion.pose(true, t);
     const other = duelMotion.pose(false, t);
@@ -836,6 +838,7 @@
     const maxT = D.times[D.times.length - 1] || 1;
     tEl.textContent = fmt(curT);
     sc.value = Math.round((curT / maxT) * 1000);
+    sc.setAttribute("aria-valuetext", tEl.textContent + " / " + fmt(maxT));
     const g = duelMotion.gap(curT);
     const modes = getCarModes(curT);
     if (Math.abs(g) < 0.005) {
@@ -1067,7 +1070,8 @@
 
     // 1. Top-center architectural Pit-Wall Timing Tower (tug-of-war delta bar + live S1/S2/S3 & FIA mini-sectors)
     const narrow = W < 640 * s;
-    const pw = Math.round(Math.min(308 * s, narrow ? W - 208 * s : W - 28 * s));
+    // Leave the left-hand map its actual 20% width plus margins on phones.
+    const pw = Math.round(Math.min(308 * s, narrow ? W * 0.8 - 32 * s : W - 28 * s));
     const ph = Math.round(62 * s);
     const px = narrow ? Math.round(W - pw - 12 * s) : Math.round((W - pw) * 0.5);
     const py = narrow ? Math.round(38 * s) : Math.round(10 * s);
@@ -1104,7 +1108,7 @@
 
     // Tug-of-war gauge bar (+/- 0.45s full deflection)
     const gx0 = px + 44 * s;
-    const gw = Math.max(46 * s, pw - 148 * s);
+    const gw = Math.max(32 * s, pw - 168 * s);
     const gh = 6 * s;
     const gMid = gx0 + gw * 0.5;
     ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
@@ -1596,6 +1600,7 @@
     }
     stats.activeRafCount = 0;
     lastTs = null;
+    fpsFrames = fpsTimer = 0;
     syncStatsDom();
   }
 
@@ -1605,9 +1610,9 @@
       return;
     }
     const maxT = D ? D.times[D.times.length - 1] || 1 : 1;
-    const dt = lastTs !== null ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+    const frame = GridPulseMotion.playbackFrame(curT, lastTs, ts, speed, maxT);
     if (lastTs !== null) {
-      curT += dt * speed;
+      curT = frame.time;
       if (curT >= maxT) {
         curT = maxT;
         playing = false;
@@ -1615,15 +1620,16 @@
         playBtn.classList.remove("active");
       }
       fpsFrames += 1;
-      fpsTimer += dt;
+      fpsTimer += frame.elapsed;
       if (fpsTimer >= 0.5) {
         stats.fps = Math.round(fpsFrames / fpsTimer);
         fpsFrames = 0;
         fpsTimer = 0;
       }
     }
+    if (frame.snap || !playing) snapCamera(curT);
     lastTs = ts;
-    renderFrame(dt, false);
+    renderFrame(frame.cameraDt, frame.snap || !playing);
     if (playing && !destroyed) {
       rafId = requestAnimationFrame(tick);
       stats.activeRafCount = 1;
@@ -1633,7 +1639,7 @@
   }
 
   function startLoop() {
-    if (destroyed || !playing || rafId !== null) return;
+    if (destroyed || document.hidden || !playing || rafId !== null) return;
     lastTs = null;
     stats.activeRafCount = 1;
     rafId = requestAnimationFrame(tick);
@@ -2176,9 +2182,16 @@
     }
   }
 
+  function visibilityChanged() {
+    if (document.hidden) stopLoop();
+    else if (playing) startLoop();
+  }
+  document.addEventListener("visibilitychange", visibilityChanged);
+
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    document.removeEventListener("visibilitychange", visibilityChanged);
     stopRecording();
     stopLoop();
     ro.disconnect();
@@ -2215,6 +2228,19 @@
     renderFrame(0.016, true);
     startLoop();
   };
+
+  function stepSample(direction) {
+    if (!D || !D.times.length) return;
+    playing = false;
+    stopLoop();
+    curT = GridPulseMotion.adjacentSample(D.times, curT, direction);
+    playBtn.textContent = curT >= D.times[D.times.length - 1] ? "Replay" : "Play";
+    playBtn.classList.remove("active");
+    snapCamera(curT);
+    renderFrame(0.016, true);
+  }
+  document.getElementById("gp_prev").onclick = () => stepSample(-1);
+  document.getElementById("gp_next").onclick = () => stepSample(1);
 
   sc.oninput = function () {
     if (!D) return;
@@ -2340,7 +2366,12 @@
     if (!D || destroyed) return;
     const tag = ev.target && ev.target.tagName;
     if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-    if (ev.code === "Space") {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.target?.isContentEditable) return;
+    if (ev.key === "," || ev.key === ".") {
+      ev.preventDefault();
+      stepSample(ev.key === "," ? -1 : 1);
+    } else if (ev.code === "Space") {
+      if (tag === "BUTTON") return;
       ev.preventDefault();
       playBtn.click();
     } else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {

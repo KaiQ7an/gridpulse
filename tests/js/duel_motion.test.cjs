@@ -359,3 +359,34 @@ test('front-wheel steering follows curvature at a station independently of the l
     close(slow.steeringAt(s), fast.steeringAt(s));
   }
 });
+
+test('playback preserves speed at low and high refresh rates without oversized camera steps', () => {
+  for (const fps of [5, 10, 30, 60, 120]) {
+    for (const speed of [0.5, 1, 2, 4]) {
+      let time = 0;
+      for (let i = 1; i <= fps; ++i) {
+        const frame = motion.playbackFrame(time, (i - 1) * 1000 / fps, i * 1000 / fps, speed, 90);
+        assert.ok(frame.cameraDt <= 0.1);
+        time = frame.time;
+      }
+      assert.ok(Math.abs(time - speed) < 1e-9);
+    }
+  }
+});
+
+test('resume drops background time and a long visible frame stops at the finish', () => {
+  assert.equal(motion.playbackFrame(8, null, 90000, 4, 90).time, 8);
+  const frame = motion.playbackFrame(89, 1000, 1500, 4, 90);
+  assert.equal(frame.time, 90);
+  assert.equal(frame.elapsed, 0.5);
+  assert.equal(frame.snap, true);
+});
+
+test('stepping through uneven replay samples handles exact times, seeks and endpoints', () => {
+  const times = [0, 0.03, 0.19, 0.5];
+  for (const [t, prev, next] of [[0,0,0.03], [0.03,0,0.19], [0.1,0.03,0.19], [0.5,0.19,0.5]]) {
+    assert.equal(motion.adjacentSample(times, t, -1), prev);
+    assert.equal(motion.adjacentSample(times, t, 1), next);
+  }
+  assert.equal(motion.adjacentSample([0], 0, 1), 0);
+});

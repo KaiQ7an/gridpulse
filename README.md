@@ -403,6 +403,12 @@ See [OpenF1's field list](https://openf1.org/docs/#car-data) and the dated
 [FIA energy-management announcement](https://www.fia.com/news/refinements-2026-fia-formula-1-regulations-agreed-all-stakeholders).
 No single numerical power/recharge limit is assumed across the entire 2026 season.
 
+In the web Onboard duel, use the previous and next sample buttons or press `,` and `.` to pause
+and step through the replay. These are resampled playback points, so the interval can differ
+from the original sensor sampling rate. Left and right arrows jump 0.5 seconds, or 2 seconds
+with Shift. Click the player first to give it keyboard focus. Switching tabs suspends the
+clock, and returning resumes playback only if it was running.
+
 The command below generates the existing telemetry report; the energy panel is in the web Onboard page.
 
 If a lap has sampling gaps or unmatched positions, web Onboard keeps available controls on an elapsed-time

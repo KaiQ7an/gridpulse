@@ -2376,7 +2376,7 @@
       function updateAeroState(carObj, mode, brkOn) {
         const smTarget = mode && mode.sm ? 1 : 0;
         const otTarget = mode && mode.ot ? 1 : 0;
-        const rate = Math.min(1, dt * 8.5);
+        const rate = state.snapped ? 1 : 1 - Math.exp(-dt * 8.5);
         carObj.smBlend += (smTarget - carObj.smBlend) * rate;
         carObj.otBlend += (otTarget - carObj.otBlend) * rate;
         carObj.drsPivot.rotation.z = -0.36 * carObj.smBlend;

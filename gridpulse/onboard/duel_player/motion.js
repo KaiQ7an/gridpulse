@@ -2,6 +2,24 @@
 (function (global) {
   "use strict";
 
+  // The replay clock follows visible wall time. Only camera integration is bounded.
+  function playbackFrame(time, previousMs, nowMs, speed, end) {
+    const elapsed = previousMs === null ? 0 : Math.max(0, (nowMs - previousMs) / 1000);
+    return {
+      time: Math.min(end, time + elapsed * speed),
+      elapsed: elapsed,
+      cameraDt: Math.min(0.1, elapsed),
+      snap: elapsed > 0.1,
+    };
+  }
+
+  function adjacentSample(times, time, direction) {
+    const i = interval(times, time);
+    if (direction > 0) return times[Math.min(i + 1, times.length - 1)];
+    if (time >= times[times.length - 1]) return times[Math.max(0, times.length - 2)];
+    return times[time > times[i] ? i : Math.max(0, i - 1)];
+  }
+
   function interval(xs, x) {
     let lo = 0, hi = xs.length - 1;
     while (hi - lo > 1) {
@@ -604,7 +622,7 @@
     return { available: true, sm: sm, smDisabled: isWet, ot: ot, tag: parts.join(" · ") };
   }
 
-  global.GridPulseMotion = { createPath: createPath, createProgress: createProgress, signedDelta: signedDelta, miniStatus: miniStatus,
+  global.GridPulseMotion = { playbackFrame, adjacentSample, createPath: createPath, createProgress: createProgress, signedDelta: signedDelta, miniStatus: miniStatus,
     createTrajectory: createTrajectory, createCameraRig: createCameraRig, classify2026Mode: classify2026Mode,
     createRoadSurface: createRoadSurface, placeOnRoad: placeOnRoad, createDuelMotion: createDuelMotion, createTerrainGrid: createTerrainGrid };
 })(window);

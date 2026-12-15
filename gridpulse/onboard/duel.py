@@ -719,7 +719,7 @@ def build_track_duel(data: OnboardData, *, n_frames: int = 320,
     note = weather_note or ("Wet / Intermediate tyres fitted" if wet_tyres else "")
     return {
         "title": data.name,
-        "motion_version": 39,
+        "motion_version": 40,
         "purple_holders": purple_holders([
             (lap.lap_start_ms, secs, lap.timing_segments)
             for lap, secs in ((data.ref, ref_secs), (data.other, other_secs))
@@ -755,6 +755,6 @@ def duel_player_html(duel: dict, *, dark: bool = True) -> str:
                                 f'<script id="gp-duel-boot" type="application/json">{boot}</script>\n'
                                 f'<script>\n{read_asset("three.min.js")}\n</script>')
     for name in ("GLTFLoader.js", "motion.js", "chase3d.js", "player.js"):
-        html_src = html_src.replace(f'<script src="./{name}?v=motion39"></script>',
+        html_src = html_src.replace(f'<script src="./{name}?v=motion40"></script>',
                                     f'<script>\n{read_asset(name)}\n</script>')
     return html_src
