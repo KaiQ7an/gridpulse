@@ -676,3 +676,6 @@ a.pl-ms-row.selected, div.pl-ms-row.selected {
   .pl-ms-row .ms-hsec .ms-cnt { display: none; }
   .pl-ms-legend { gap: 5px 10px; font-size: 0.66rem; }
 }
+
+.pl-playhead {display:flex;align-items:center;gap:12px;font-size:.85rem;font-variant-numeric:tabular-nums}
+.pl-playhead b {font-size:.68rem;letter-spacing:.1em;text-transform:uppercase;border-left:4px solid var(--gp-accent);padding-left:8px}

@@ -47,14 +47,11 @@ def render(pages: dict) -> None:
     styles.inject('learn.css')
     ui.sidebar_brand('Race replay & results')
     ui.sidebar_footer('All series')
-    st.html('''<header class="home-hero"><h1>Understand the race.<br>Or just check the result.</h1>
-      <p class="intro">Replay an F1 decision, compare two laps, or catch up on a DTM weekend.
-      Choose a question below to get started.</p></header>''')
-    with st.container(border=True, key='home-guide'):
-        st.html('<div class="learn-entry"><h2>New to racing? Start with one decision.</h2>'
-                '<p>Why would the leader stop and give up time? Meet the drivers, try waiting two laps, '
-                'and see the trade-off. About two minutes · no race result revealed.</p></div>')
-        st.page_link(pages['Race guide'], label='Try your first pit-stop decision', icon=':material/play_arrow:')
+    st.html("""<header class="home-hero">
+      <div class="home-kicker">GridPulse &nbsp; / &nbsp; Motorsport</div>
+      <h1>Race replay &amp; results</h1>
+      <p class="intro">Follow an F1 race lap by lap or explore the DTM championship.</p>
+    </header>""")
     resumes = home_data.resume_targets(st.session_state)
     if resumes:
         section('Pick up where you left off', 'Selections saved on this browser')
@@ -69,6 +66,10 @@ def render(pages: dict) -> None:
     year = home_data.years()[0]
     rows = events_for(year)
     series_cards(pages, year, rows)
+    with st.container(border=True, key='home-guide'):
+        st.html('<div class="learn-entry"><h2>New to racing?</h2>'
+                '<p>Try a pit-stop decision in two minutes, without seeing the result.</p></div>')
+        st.page_link(pages['Race guide'], label='Try your first pit-stop decision', icon=':material/play_arrow:')
     render_shortlist(pages)
     section('Around the paddock', 'Recent weekends in the saved archive')
     filters = st.columns([3, 1, 1.5], gap='medium', vertical_alignment='bottom')
@@ -109,14 +110,14 @@ def series_cards(pages: dict, year: int, rows: list[dict]):
     dtm_season = dtm.saved(dtm_year)
     photo = car_profile(dtm_year, 'Porsche')['photo']
     details = [
-        ('Formula 1', home_data.F1_PHOTO, 'Open-wheel, single-seater racing.',
-         'Choose F1 to understand a pit-stop decision or compare how two drivers complete a lap.',
+        ('Formula 1', home_data.F1_PHOTO, 'Replay from lap one.',
+         'Follow the gaps, test a pit stop and compare laps. Results stay hidden until you advance.',
          [(len([r for r in rows if r['series'] == 'Formula 1']), f'{year} saved GPs'),
           (len(catalog()), 'Circuit files')],
          [('Race replay', 'Open Formula 1', {'mode': 'replay', 'view': 'Strategy'}),
           ('Season', 'Championship', {}), ('Onboard', 'Compare laps', {})]),
-        ('DTM', photo, 'GT racing with recognisable car brands.',
-         'Choose DTM for race results and the title fight. Each weekend has two separate races, each with its own qualifying.',
+        ('DTM', photo, 'Follow the title fight.',
+         'See the standings or explore both races and qualifying sessions from each weekend.',
          [(len(dtm_season['events']), f'{dtm_year} weekends'),
           (sum(s['kind'] == 'race' for e in dtm_season['events'] for s in e['sessions']), 'Published races')],
          [('DTM', 'Open DTM', {'year': str(dtm_year), 'view': 'championship'}),

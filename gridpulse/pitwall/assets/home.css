@@ -1,14 +1,15 @@
-.home-hero {position:relative;padding:4px 0 14px;isolation:isolate}
-.home-kicker {display:flex;align-items:center;gap:9px;letter-spacing:.2em;font-size:.66rem;font-weight:700;text-transform:uppercase;opacity:.6}
-.home-kicker::before {content:'';height:5px;width:26px;background:#E10600;transform:skew(-18deg)}
-.home-hero h1 {font-family:Inter,sans-serif;font-size:clamp(1.9rem,3vw,2.8rem);letter-spacing:-.035em;line-height:1.15;margin:8px 0 12px;font-weight:750}
-.home-hero h1 span {color:#E10600}
-.home-hero .intro {font-size:1rem;max-width:720px;line-height:1.6;color:var(--gp-muted);margin:0}
-.home-hero .route {position:absolute;right:3%;top:8px;width:34%;height:190px;opacity:.26;z-index:0;overflow:visible;pointer-events:none}
-.home-hero h1,.home-hero .intro,.home-kicker {position:relative;z-index:1}
-.home-hero .route .track {stroke:currentColor;stroke-width:1.5;fill:none;opacity:.35}
-.home-hero .route .pulse {fill:none;stroke:#E10600;stroke-width:3;stroke-dasharray:110 1100;animation:home-lap 10s linear infinite}
-.home-hero .route circle {fill:#E10600}
+.home-hero {
+  position:relative;isolation:isolate;overflow:hidden;border-radius:12px;
+  padding:clamp(20px,3vw,38px);color:#fff;background:linear-gradient(112deg,#111827 35%,#243146);
+}
+.home-hero::after {
+  content:"";position:absolute;inset:0 -4% 0 auto;width:22%;transform:skew(-20deg);z-index:-1;
+  background:linear-gradient(90deg,#ff4339 0 9%,transparent 9% 14%,#fff3 14% 23%,transparent 23% 28%,#fff1 28%);
+}
+.home-kicker {letter-spacing:.16em;font-size:.7rem;font-weight:700;text-transform:uppercase;color:#ffafa7}
+.home-hero h1 {color:white;font:750 clamp(1.8rem,3vw,2.8rem)/1.1 Inter,sans-serif;letter-spacing:-.035em;margin:10px 0;padding:0}
+.home-hero .intro {font-size:1rem;max-width:75%;line-height:1.5;color:#d7dfeb;margin:0}
+@media(max-width:850px){.home-hero::after{opacity:.45;width:10%}.home-hero h1{max-width:90%}}
 .home-section-title {display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:12px 0 2px}
 .home-section-title h2 {font-size:1.45rem;margin:0;letter-spacing:-.025em}
 .home-section-title span {font-size:.85rem;color:var(--gp-muted)}
@@ -48,9 +49,9 @@
 .home-resume-title {font-size:1rem;font-weight:650;margin:3px 0 5px}.home-resume-detail{font-size:.78rem;opacity:.62;margin-bottom:8px}
 .home-foot {border-top:1px solid rgba(128,128,128,.18);padding-top:20px;margin-top:14px;display:flex;justify-content:space-between;gap:20px;font-size:.75rem;line-height:1.7;opacity:.55}
 .home-foot a{color:inherit}
-@keyframes home-lap{to{stroke-dashoffset:-1210}}
+
 @container gp-main (max-width:740px){
-  .home-hero .route{opacity:.12;right:0;width:45%}.home-hero .intro{font-size:1rem;max-width:100%}
+  .home-hero .intro{font-size:1rem;max-width:100%}
   .home-series-cover{height:155px}.home-section-title span{display:none}
   .home-series-description,.home-event-title,.home-event-place,.home-event-description{min-height:0}
   [data-testid="stHorizontalBlock"]:has([class*="st-key-home-weekend-"]),
@@ -65,6 +66,6 @@
   [data-testid="stHorizontalBlock"]:has([class*="st-key-home-series-"]){flex-direction:column!important;gap:12px!important}
   [data-testid="stHorizontalBlock"]:has([class*="st-key-home-series-"])>[data-testid="stColumn"]{width:100%!important;flex:1 1 auto!important}
 }
-@media(max-width:850px){.home-hero .route{opacity:.12;right:0;width:45%}.home-hero .intro{font-size:1rem;max-width:80%}.home-series-cover{height:155px}.home-section-title span{display:none}}
-@media(max-width:640px){.home-hero h1{font-size:1.9rem}.home-hero .route{display:none}.home-hero .intro{max-width:100%}.home-series-description{min-height:0}.home-event-title{min-height:0}.home-foot{flex-direction:column;gap:8px}}
-@media(prefers-reduced-motion:reduce){.home-hero .pulse{animation:none!important}[class*="st-key-home-"]{transition:none!important}.home-series-photo{transition:none}}
+@media(max-width:850px){.home-hero .intro{font-size:1rem;max-width:80%}.home-series-cover{height:155px}.home-section-title span{display:none}}
+@media(max-width:640px){.home-hero h1{font-size:1.9rem}.home-hero .intro{max-width:100%}.home-series-description{min-height:0}.home-event-title{min-height:0}.home-foot{flex-direction:column;gap:8px}}
+@media(prefers-reduced-motion:reduce){[class*="st-key-home-"]{transition:none!important}.home-series-photo{transition:none}}

@@ -324,3 +324,31 @@ def test_qualifying_auxiliary_data_tracks_snapshot_revision(monkeypatch):
         args = (2026, 1, "Q", *extra)
         assert loader("original", *args, ("test-v1",)) == "original"
         assert loader("updated", *args, ("test-v2",)) == "updated"
+
+
+def test_offline_onboard_comparison_is_opt_in_and_distinct():
+    at = render_page("onboard_page", year="2026", round="1", session="Q")
+    assert not at.exception and not at.table
+    at.toggle(key="show_splits_2026_1_Q").set_value(True).run()
+    assert not at.exception
+    result = at.table[0].value
+    assert list(result.index) == ["Sector 1", "Sector 2", "Sector 3", "Lap"]
+    assert result.columns[0] != result.columns[1]
+    assert float(result.iloc[3, 2]) <= 0
+
+
+def test_saved_best_laps_keeps_splits_together_and_skips_deleted_laps():
+    import pandas as pd
+
+    from gridpulse.pitwall.onboard_page import saved_best_laps
+
+    laps = pd.DataFrame({"Driver": ["A"] * 4, "LapTime": [0, 60, 70, 80],
+                         "Deleted": [False, True, False, False], "S1": [0, 18, 23, 22]})
+    assert saved_best_laps(laps).at["A", "S1"] == 23
+
+
+def test_offline_sprint_comparison_links_to_sprint_replay():
+    at = render_page("onboard_page", year="2026", round="2", session="SQ")
+    assert not at.exception
+    replay_link = next(link for link in at.get("link_button") if "Replay sprint" in link.label)
+    assert "session=sprint" in replay_link.proto.url and "mode=replay" in replay_link.proto.url

@@ -5,7 +5,7 @@ import html
 import pandas as pd
 import streamlit as st
 
-from gridpulse import engineering
+from gridpulse import engineering, snapshots
 from gridpulse.drivers.profiles import profile as driver_profile
 from gridpulse.onboard.charts import (
     corner_gains,
@@ -261,6 +261,53 @@ def _powertrain_traces(data, a, b):
         st.caption("No measured intervals for this selection.")
 
 
+def saved_best_laps(laps: pd.DataFrame) -> pd.DataFrame:
+    """Keep the actual sectors of each driver's quickest valid qualifying lap."""
+    timed = laps.loc[laps["Deleted"].eq(False) & laps["LapTime"].gt(0)].dropna(subset=["Driver"])
+    return timed.sort_values("LapTime", kind="stable").drop_duplicates("Driver").set_index("Driver")
+
+
+def offline_comparison(year: int, round_number: int, event: str, kind: str) -> None:
+    sprint = kind in ("SQ", "S")
+    session = "SQ" if sprint and snapshots.race_metadata(year, round_number, "SQ") else "Q"
+    ui.header(f"{year} · Round {round_number} · Onboard", event, "Saved session data")
+    st.warning("GridPulse is offline. The 3D duel and speed, throttle and brake traces need online telemetry.")
+    race_kind = "S" if sprint and snapshots.race_metadata(year, round_number, "S") else "R"
+    if snapshots.race_metadata(year, round_number, race_kind):
+        label = "Replay sprint from lap 1" if race_kind == "S" else "Replay race from lap 1"
+        ui.nav_link("replay", label, params=replay_params(year, round_number, race_kind, no_spoilers=True),
+                    icon=":material/play_arrow:")
+    if not snapshots.race_metadata(year, round_number, session):
+        st.info("No qualifying splits are saved for this weekend. Choose another event in the sidebar.")
+        return
+    with st.container(border=True):
+        ui.label(f"{SESSION_NAMES[session]} · fastest laps")
+        st.caption("Compare two drivers using the three recorded sectors from each driver's fastest valid lap.")
+        if not st.toggle("Show qualifying times", key=f"show_splits_{year}_{round_number}_{session}"):
+            return
+        q = snapshots.load_quali(year, round_number, session)
+        if q is None or len(best := saved_best_laps(q.laps)) < 2:
+            st.info("Two timed drivers are needed for a comparison.")
+            return
+        left, right = st.columns(2)
+        a = left.selectbox("Driver A", best.index.tolist())
+        b = right.selectbox("Driver B", [d for d in best.index if d != a])
+        delta = round(best.at[a, "LapTime"] - best.at[b, "LapTime"], 3)
+        if delta:
+            st.write(f"{a if delta < 0 else b} was faster by {abs(delta):.3f} s over the lap.")
+        else:
+            st.write("Both drivers set the same lap time.")
+        rows = []
+        for col, label in [("S1", "Sector 1"), ("S2", "Sector 2"), ("S3", "Sector 3"), ("LapTime", "Lap")]:
+            x, y = best.at[a, col], best.at[b, col]
+            rows.append([label, f"{x:.3f}" if pd.notna(x) else "—", f"{y:.3f}" if pd.notna(y) else "—",
+                         f"{x-y:+.3f}" if pd.notna(x) and pd.notna(y) else "—"])
+        st.table(pd.DataFrame(rows, columns=["Seconds", a, b, f"{a} − {b}"]).set_index("Seconds"))
+        st.caption(f"Negative means {a} was faster. A dash means a split is missing.")
+        ui.nav_link("qualifying", "Full qualifying results",
+                    params={"year": year, "round": round_number, "session": session})
+
+
 def render() -> None:
     ui.sidebar_brand("Onboard, compare two laps")
     ss = st.session_state
@@ -295,10 +342,12 @@ def render() -> None:
 
     controls_box = st.container(border=True, key="card-ob-controls")
     with controls_box:
-        top_l, top_r = st.columns([2, 2])
+        top_l, top_r = (st, None) if snapshots.offline() else st.columns(2)
         kind = top_l.selectbox("Session", list(SESSION_NAMES), format_func=SESSION_NAMES.get, key="ob_session")
-        mode = top_r.segmented_control("Comparison", ["Fastest laps", "Choose laps"],
-                                       key="ob_mode", required=True)
+        mode = ss.ob_mode
+        if top_r is not None:
+            mode = top_r.segmented_control("Comparison", ["Fastest laps", "Choose laps"],
+                                           key="ob_mode", required=True)
     ss.selected_race = (year, round_number, kind)
     if incoming:
         requested = [d.strip().upper() for d in params.get("drivers", "").split(",") if d.strip()][:2]
@@ -309,6 +358,9 @@ def render() -> None:
         try:
             weekend = cached_weekend(year, round_number, kind)
         except TimingUnavailable as exc:
+            if snapshots.offline():
+                offline_comparison(year, round_number, str(races.iloc[i]["EventName"]), kind)
+                return
             st.warning(str(exc), icon=":material/cloud_off:")
             st.stop()
         except Exception as exc:  # e.g. no sprint at this event

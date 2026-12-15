@@ -250,11 +250,14 @@ def replay_controls(total_laps: int, *, live_feed: bool = False) -> None:
             ss.lap = int(min(max(ss.goto_lap, 1), total_laps))
             ss.goto_lap = None  # clear the box so the slider stays the source of truth
 
-    with st.container(horizontal=True, vertical_alignment="center", key="controls", gap="medium"):
+    if not live_feed:
+        state = "Playing" if ss.playing else "Finish" if ss.lap == total_laps else "Paused"
+        st.html(f'<div class="pl-playhead"><b>{state}</b> Lap {ss.lap} / {total_laps}</div>')
+    with st.container(horizontal=True, vertical_alignment="center", key="controls", gap="small"):
         st.button("Lap 1", icon=":material/skip_previous:", on_click=restart, help="Back to the start",
                   disabled=live_feed)
         st.button(
-            "Pause" if ss.playing else "Play",
+            "Pause" if ss.playing else "Replay" if ss.lap == total_laps else "Play",
             icon=":material/pause:" if ss.playing else ":material/play_arrow:",
             on_click=toggle_play,
             type="primary",
@@ -702,7 +705,7 @@ def race_page() -> None:
         event_names.title(year, race.event_name, race.location) + (" Sprint" if sprint else ""),
         f"{day:%-d %B %Y} · " + (f"{race.total_laps} laps" if race.distance_known else "race distance unconfirmed")
         + f" · data: {race.source} · " + ("updating from the delayed live feed" if feed_mode == "Live"
-                                         else "press Play to replay it lap by lap"),
+                                         else "lap-by-lap replay"),
     )
     if event_names.in_malaysia(year, race.event_name, race.location):
         st.caption(f"Hosted at Sepang International Circuit, Malaysia · [Official announcement]({event_names.MALAYSIA_SOURCE})")
