@@ -95,6 +95,33 @@ def test_interactive_replay_and_completed_crews(monkeypatch):
         at.query_params.update(year="2025", round="4", lap=lap, mode="replay", view=view)
         at.run()
         assert not at.exception
+        if view == "Strategy":
+            assert any("2024 calibration" in msg.value for msg in at.info)
         at.slider(key=widget).set_value(value).run()
+        if view == "Strategy":
+            assert not any("2024 calibration" in msg.value for msg in at.info)
         assert not at.exception
         assert any(c.key == chart for c in at.get("plotly_chart"))
+
+
+def test_temperature_scaling_softens_extremes_and_keeps_order():
+    from gridpulse.undercut.calibration import adjust, fit_temperature
+
+    temperature = fit_temperature([(0.99, 1), (0.99, 1), (0.99, 0), (0.01, 0), (0.01, 0), (0.01, 1)])
+    assert adjust(0.99, temperature) == pytest.approx(2 / 3)
+    assert adjust(0.5, temperature) == 0.5
+    probs = adjust([0, 0.2, 0.5, 0.8, 1], temperature)
+    assert np.all(np.diff(probs) > 0) and 0 < probs[0] < probs[-1] < 1
+    with pytest.raises(ValueError):
+        adjust(np.nan, temperature)
+    with pytest.raises(ValueError):
+        fit_temperature([(0.9, 1), (0.8, 1)])
+
+
+def test_temporal_calibration_report():
+    reports = json.loads(REPORT.read_text())
+    assert [r["year"] for r in reports] == [2024, 2025, 2026]
+    assert len({r["temperature"] for r in reports}) == 1
+    for r in reports:
+        assert sum(row["n"] for row in r["adjusted_bins"]) == r["battles"]
+        assert 0 <= r["adjusted_brier"] <= 1

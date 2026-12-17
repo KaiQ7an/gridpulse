@@ -34,16 +34,25 @@ fixed. A flip only describes the order at the end of the rival's out-lap. Same-l
 teammate stops flag possible stacking. Lane excess includes transit variation and cannot
 isolate queue time or assign fault. Missing service measurements stay missing.
 
-**About → Model evaluation** compares the 2024 and 2025 seasons. Rebuild the
-[scorecard](gridpulse/undercut/evaluation.json) from the 48 saved Grands Prix with
+**About → Model evaluation** compares 2024–2026. Rebuild the
+[scorecard](gridpulse/undercut/evaluation.json) from the 71 saved Grands Prix with
 `GRIDPULSE_OFFLINE=1 python -m gridpulse.undercut.evaluation` from the project environment.
 
-| Season | Next clean lap MAE vs last lap (s) | Pit lap MAE vs even split (laps) | Undercuts | Brier vs 0.250 |
+| Season | Next clean lap MAE vs last lap (s) | Pit lap MAE vs even split (laps) | Undercuts | Brier raw → adjusted |
 | --- | --- | --- | --- | --- |
-| 2024 | 0.459 vs 0.413 | 4.366 vs 4.700 | 82 | 0.205 |
-| 2025 | 0.454 vs 0.356 | 5.339 vs 5.292 | 66 | 0.268 |
+| 2024 | 0.459 vs 0.413 | 4.366 vs 4.700 | 82 | 0.205 → 0.178 |
+| 2025 | 0.454 vs 0.356 | 5.339 vs 5.292 | 66 | 0.268 → 0.224 |
+| 2026 | 0.519 vs 0.440 | 6.051 vs 5.146 | 50 | 0.231 → 0.196 |
 
-Lower is better. In 2025, the highest probability bin averaged 95% but only 11 of 17
+A constant 50% forecast scores 0.250. A single temperature (2.457) minimises log loss
+on 2024 exchanges. Its 2024 score is in-sample. Both later seasons use that frozen
+temperature. Each raw share is clipped to [0.0001, 0.9999] before scaling its log odds.
+The adjustment appears only after 2024 under default green conditions, for a chaser
+stopping next lap at the rival’s out-lap checkpoint. Longer-horizon strategy tables
+keep the raw simulation shares. The historical evaluation uses actual fresh compounds
+and response delays. The replay panel assumes both drivers take the selected compound.
+
+Lower is better. In 2025, the highest probability bin averaged 95% (83.5% after adjustment) but only 11 of 17
 first stoppers emerged ahead. Treat simulated shares as sensitivity checks. The replay
 fits use laps available before the decision. The offline undercut check conditions on
 actual compounds and stop schedules, compares clocks just after the second out-lap and

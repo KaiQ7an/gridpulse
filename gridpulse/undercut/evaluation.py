@@ -8,6 +8,7 @@ import numpy as np
 
 from gridpulse.pitwall.data import load_race
 from gridpulse.undercut.analysis import pit_loss_now
+from gridpulse.undercut.calibration import adjust, fit_temperature
 from gridpulse.undercut.simulation import Car, Conditions, simulate
 from gridpulse.undercut.window import DRY, backtest, fit_tyre_model
 
@@ -31,9 +32,9 @@ def calibration(samples):
     return rows
 
 
-def evaluate(year):
+def evaluate(year, rounds, temperature=None):
     pace, naive, stops, split, cases, times = [], [], [], [], [], []
-    for rnd in range(1, 25):
+    for rnd in range(1, rounds + 1):
         race = load_race(year, rnd)
         window = backtest(race)
         stops.extend(window.Error)
@@ -91,8 +92,17 @@ def evaluate(year):
             times.append((perf_counter() - start) * 1000)
             cases.append((float((margin > 0).mean()), int(b.GapAfter < 0)))
         print(year, rnd, len(cases), flush=True)
+    if temperature is None:
+        temperature = fit_temperature(cases)
+    raw, outcomes = np.asarray(cases).T
+    adjusted = adjust(raw, temperature)
     return dict(
         year=year,
+        rounds=rounds,
+        temperature=temperature,
+        adjusted_brier=float(np.mean((adjusted - outcomes) ** 2)),
+        adjusted_bins=calibration(list(zip(adjusted, outcomes))),
+        original_top_bin_adjusted=float(adjusted[raw >= 0.8].mean()) if (raw >= 0.8).any() else None,
         pace=scores(pace),
         last=scores(naive),
         pit=scores(stops),
@@ -105,4 +115,6 @@ def evaluate(year):
 
 
 if __name__ == "__main__":
-    REPORT.write_text(json.dumps([evaluate(y) for y in (2024, 2025)], indent=2, allow_nan=False) + "\n")
+    training = evaluate(2024, 24)
+    reports = [training, evaluate(2025, 24, training["temperature"]), evaluate(2026, 23, training["temperature"])]
+    REPORT.write_text(json.dumps(reports, indent=2, allow_nan=False) + "\n")

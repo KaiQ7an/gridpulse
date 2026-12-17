@@ -8,6 +8,7 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from gridpulse.undercut.analysis import pit_loss_now
+from gridpulse.undercut.calibration import adjust
 from gridpulse.undercut.crew import crew_report, faster_stops
 from gridpulse.undercut.evaluation import REPORT
 from gridpulse.undercut.simulation import Car, Conditions, simulate
@@ -43,6 +44,21 @@ def scenarios(race, lap, tower, pairs, compound, delay, extra, model):
     warm = x.slider("Warm-up (s)", 0.0, 3.0, 0.65, 0.05, key="mc_warm")
     env = Conditions(loss, sc / 100, vsc / 100, sd, warm, traffic, dirty, cliff / 1000, extra)
     results = simulate(model, car(pair.Ahead), car(driver), pair.Gap, 1 + delay, plans, horizon, env)
+    # The historical target is the rival's out-lap, not the common strategy horizon.
+    if race.year > 2024 and REPORT.exists() and env == Conditions(loss):
+        training = json.loads(REPORT.read_text())[0]
+        if "temperature" in training:
+            end = 2 + delay
+            margin = simulate(model, car(pair.Ahead), car(driver), pair.Gap, 1 + delay, (1,), end, env)[1]
+            raw = float((margin > 0).mean())
+            scaled = adjust(raw, training["temperature"])
+            st.info(
+                f"Green undercut · {driver} pits next lap · ahead at L{lap + end}: "
+                f"{raw:.1%} simulated → {scaled:.1%} after 2024 calibration. "
+                "This check ends on the rival’s out-lap. The table compares all plans over the longer horizon when available."
+            )
+    else:
+        st.caption("Calibration is available after 2024 with default green conditions and zero extra cost.")
     rows = []
     for step, margin in results.items():
         low, mid, high = np.quantile(margin, [0.05, 0.5, 0.95])
@@ -160,10 +176,30 @@ def evaluation():
         "Pit timing uses the actual next compound ten laps before the last green stop. Team calls are proxies for strategy."
     )
     st.markdown("#### Undercut reliability")
-    for col, r in zip(st.columns(len(reports)), reports):
-        col.metric(f"{r['year']} · {r['battles']} battles", f"Brier {r['brier']:.3f}")
-        col.caption(f"Always 50% scores 0.250 · simulation P95 {r['p95']:.2f} ms on the benchmark machine")
-        bins = pd.DataFrame(r["calibration"])
+    st.caption(
+        f"Temperature {reports[0]['temperature']:.2f} fitted on 2024 only. Lower Brier is better. "
+        "The diagonal represents perfect calibration. Each bin groups predictions by probability."
+    )
+    data = []
+    for r in reports:
+        data.append(
+            {
+                "Season": str(r["year"]),
+                "Role": "Fit" if r["year"] == 2024 else "Validation",
+                "Races": r["rounds"],
+                "Battles": r["battles"],
+                "Raw Brier": r["brier"],
+                "Adjusted Brier": r["adjusted_brier"],
+                "50% baseline": 0.25,
+                "P95 (ms)": r["p95"],
+            }
+        )
+    st.dataframe(pd.DataFrame(data).round(3), hide_index=True, width="stretch")
+    selected = st.selectbox("Reliability season", [r["year"] for r in reports], index=1, key="reliability_year")
+    report = next(r for r in reports if r["year"] == selected)
+    for col, label, key in zip(st.columns(2), ["Raw", "Adjusted"], ["calibration", "adjusted_bins"]):
+        col.markdown(f"**{label} · {selected}**")
+        bins = pd.DataFrame(report[key])
         fig = go.Figure(
             go.Scatter(x=[0, 1], y=[0, 1], mode="lines", line=dict(dash="dot", color="#8994A3"), hoverinfo="skip")
         )
@@ -181,8 +217,8 @@ def evaluation():
             xaxis=dict(range=[0, 1], tickformat=".0%", title="Predicted"),
             yaxis=dict(range=[0, 1], tickformat=".0%", title="Observed"),
         )
-        col.plotly_chart(fig, key=f"reliability_{r['year']}", width="stretch")
-        col.dataframe(pd.DataFrame(r["calibration"]).round(3), hide_index=True, width="stretch")
+        col.plotly_chart(fig, key=f"reliability_{key}", width="stretch")
+        col.dataframe(bins.round(3), hide_index=True, width="stretch")
     st.caption(
         "Predicted and actual shares of first stoppers finishing the exchange ahead. Green-only historical "
         "battles, conditioned on actual stop laps and compounds. Each fit uses pre-stop observations. "
