@@ -33,7 +33,13 @@ podiums and top-ten finishes.
 
 Each plan gets 5,000 paired runs. Rivals minimise green-flag elapsed time over zero
 or one more stop, respecting the two-compound rule unless wet tyres were used.
-Rivals keep those plans across scenarios. The same flag timeline affects every car.
+**Fixed** keeps these plans. **Dynamic** can move a stop forward when a simulated
+SC/VSC discount covers the estimated extra tyre cost. A chaser stopping within two
+seconds can trigger a cover from the closest eligible car ahead on the next lap.
+The defender must already have a later stop planned and give up at most one second
+of projected clean-air time. An earlier stop uses the fastest allowed compound for
+the new stint. The selected driver follows the chosen plan. The same flag timeline
+and lap and service shocks apply across policies and plans.
 The field controls use the current green pit loss independently of the pit-window
 what-if selector. One-lap SC and VSC events freeze relative pace and discount stops.
 The engine sums independent Gaussian lap noise over green laps, with one service
@@ -46,6 +52,33 @@ clocks at equal distance. It omits passing constraints, traffic, future retireme
 exceptional event rules, tyre inventory, and uncertainty in fitted parameters.
 The full-field shares are conditional simulation outputs. The two-car temperature
 adjustment below applies only to the undercut checkpoint.
+
+### Full-field historical check
+
+Open **About → Full-field backtest** to filter by year and race distance.
+Rebuild the [report](gridpulse/undercut/field_scores.json) with
+`python -m gridpulse.undercut.field_backtest` from the project environment.
+The offline run checks 33%, 50% and 75% of scheduled distance in 71 saved
+2024–2026 Grands Prix. At each checkpoint, the forecast uses only lap rows up to
+that lap, scheduled distance and the circuit reference. Every car with a crossing
+at that distance participates. Final positions are used only for scoring.
+All drivers can react in the historical dynamic run. Both policies share 1,000
+draws per checkpoint with assumed SC and VSC chances of 1% each per lap.
+
+| Policy | Finish MAE (places) | RMSE (places) | Podium Brier |
+| --- | ---: | ---: | ---: |
+| Hold running order | 1.766 | 2.740 | 0.05826 |
+| Fixed | 1.595 | 2.515 | 0.04348 |
+| Dynamic | 1.588 | 2.506 | 0.04288 |
+
+Of 213 checkpoints, 109 from 59 races qualified. We skipped 68 with pit entries,
+26 with non-green or unknown flags, 9 with unsuitable tyre data and 1 without
+pit loss. We scored 1,974 driver observations, excluding 81 without numeric
+finishing positions. MAE and RMSE compare mean simulated rank to recorded rank.
+Brier compares podium share to top-three membership. Each scored observation
+has equal weight. The dynamic improvement is small, checkpoints within a race
+are correlated, and the eligible subset favours dry, uninterrupted running.
+This comparison cannot establish that reacting would have improved actual results.
 
 ### Two-car undercuts
 

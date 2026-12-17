@@ -39,6 +39,7 @@ pages: dict = {}
 
 
 def render() -> None:
+    from gridpulse.pitwall.field_view import history
     from gridpulse.pitwall.lab import evaluation
 
     ui.sidebar_brand("Motorsport data & analysis")
@@ -56,6 +57,8 @@ def render() -> None:
     cards(DTM_GUIDE)
     with st.expander("Model evaluation · pace, pit windows & undercuts"):
         evaluation()
+    with st.expander("Full-field backtest · dynamic vs fixed rivals"):
+        history()
 
     ui.label("Featured strategy moments")
     cols = st.columns(len(FEATURED), gap="small")
