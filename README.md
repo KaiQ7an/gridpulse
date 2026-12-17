@@ -31,7 +31,7 @@ staying out when eligible, and the quickest dry plan on the fitted clock. Select
 a strategy below the histogram to see all runners’ mean finish and shares of wins,
 podiums and top-ten finishes.
 
-Each plan gets 5,000 paired runs. Rivals minimise green-flag elapsed time over zero
+In the default mode each plan gets 5,000 paired runs. Rivals minimise green-flag elapsed time over zero
 or one more stop, respecting the two-compound rule unless wet tyres were used.
 **Fixed** keeps these plans. **Dynamic** can move a stop forward when a simulated
 SC/VSC discount covers the estimated extra tyre cost. A chaser stopping within two
@@ -53,6 +53,29 @@ exceptional event rules, tyre inventory, and uncertainty in fitted parameters.
 The full-field shares are conditional simulation outputs. The two-car temperature
 adjustment below applies only to the undercut checkpoint.
 
+### Multi-stop, traffic and overtaking
+
+Turn on **Multi-stop · traffic & overtaking** in the full-field panel. Each plan uses
+1,000 paired draws. The planner enumerates the remaining dry stint lengths and
+compounds for up to two further stops. It compares the quickest clear-air schedule
+for each feasible stop count ending on the selected compound, pitting next lap,
+and the quickest schedule across compounds. Duplicate plans appear once.
+Dynamic rivals may bring a planned stop forward by up to four laps under SC/VSC,
+or up to two laps on the lap after a chaser pits within two seconds. Their tyre
+choices stay fixed. The projected driver follows the selected schedule.
+
+On green laps, the car behind loses up to 0.25 s by default, tapering linearly to
+zero at a one-second gap. An adjacent challenger must first erase the gap. The
+chance of converting a positive projected advantage is passing ease times
+(0.5 + advantage in seconds), capped at 100%. Conflicting passes are settled
+front to back, with one move per driver per lap. Blocked cars queue at least
+0.05 s apart. **Traffic (s)** sums dirty-air and queue delays. **Passes** counts
+successful on-track moves before pit entry. Pit cycles can change position
+without adding a pass. Neutralised laps freeze track gaps but permit pit stops.
+
+These are adjustable lap-level assumptions. The model does not resolve individual
+corners, blue flags, tyre stock, new retirements or circuit-specific passing rates.
+
 ### Full-field historical check
 
 Open **About → Full-field backtest** to filter by year and race distance.
@@ -62,14 +85,17 @@ The offline run checks 33%, 50% and 75% of scheduled distance in 71 saved
 2024–2026 Grands Prix. At each checkpoint, the forecast uses only lap rows up to
 that lap, scheduled distance and the circuit reference. Every car with a crossing
 at that distance participates. Final positions are used only for scoring.
-All drivers can react in the historical dynamic run. Both policies share 1,000
-draws per checkpoint with assumed SC and VSC chances of 1% each per lap.
+All drivers can react in the historical dynamic run. Fixed and Dynamic share 1,000
+draws per checkpoint. Traffic uses 1,000 separate lap-by-lap draws with all drivers
+eligible to react, 0.25 s maximum drag and 65% passing ease. Each simulation assumes
+SC and VSC chances of 1% each per lap.
 
 | Policy | Finish MAE (places) | RMSE (places) | Podium Brier |
 | --- | ---: | ---: | ---: |
 | Hold running order | 1.766 | 2.740 | 0.05826 |
 | Fixed | 1.595 | 2.515 | 0.04348 |
 | Dynamic | 1.588 | 2.506 | 0.04288 |
+| Traffic | 1.557 | 2.472 | 0.04144 |
 
 Of 213 checkpoints, 109 from 59 races qualified. We skipped 68 with pit entries,
 26 with non-green or unknown flags, 9 with unsuitable tyre data and 1 without

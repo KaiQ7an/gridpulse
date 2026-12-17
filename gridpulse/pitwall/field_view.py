@@ -9,6 +9,7 @@ import streamlit as st
 
 from gridpulse.undercut.field import reactive_field, runners, stay_allowed
 from gridpulse.undercut.field_backtest import REPORT, summary
+from gridpulse.undercut.traffic import traffic_field
 from gridpulse.undercut.window import DRY, compounds_allowed
 
 
@@ -39,21 +40,51 @@ def render(race, tower, lap, model, loss, focus):
     sc = c.slider("Field SC per lap (%)", 0, 20, 0, key="field_sc")
     vsc = d.slider("Field VSC per lap (%)", 0, 20, 0, key="field_vsc")
     mode = st.radio("Rival strategy", ["Dynamic", "Fixed"], horizontal=True, key="field_policy")
-    st.caption(
-        f"{len(cars)} running · {left} laps to go · green pit loss {loss:.1f} s · 5,000 paired runs per plan. "
-        "Each rival picks its quickest dry plan with zero or one further stop. The selected driver also gets "
-        "the model’s quickest plan, which may use another tyre."
-    )
-    st.caption(
-        "Dynamic rivals can stop early under SC/VSC or cover a chaser within 2 s on the following lap "
-        "if it costs at most 1 s against their plan. Your selected stop stays fixed. "
-        "Both modes share the same draws. Field flag inputs are independent of the two-car controls."
-    )
-    try:
-        policies, pairs = reactive_field(
-            model, cars, left, loss, driver=driver, fresh=fresh, sc=sc / 100, vsc=vsc / 100
+    traffic = st.toggle("Multi-stop · traffic & overtaking", key="field_traffic")
+    if traffic:
+        x, y = st.columns(2)
+        drag = x.slider("Maximum dirty-air loss (s/lap)", 0.0, 1.0, 0.25, 0.05, key="field_drag")
+        ease = y.slider("Passing ease (%)", 0, 100, 65, 5, key="field_ease")
+        st.caption(
+            f"{len(cars)} cars · {left} laps left · {loss:.1f} s green pit loss · 1,000 paired runs per plan. "
+            "Compare the fastest clear-air schedules with up to two more stops, pitting next lap and "
+            "the unrestricted tyre choice. Only eligible plans are shown."
         )
-        ranks = {plan: pair[int(mode == "Dynamic")] for plan, pair in pairs.items()}
+        st.caption(
+            "Dynamic rivals can bring either stop forward by up to four laps under SC/VSC, or two laps "
+            "to cover a chaser within 2 s. The selected driver follows the displayed plan."
+        )
+    else:
+        st.caption(
+            f"{len(cars)} running · {left} laps to go · green pit loss {loss:.1f} s · 5,000 paired runs per plan. "
+            "Each rival picks its quickest dry plan with zero or one further stop. The selected driver also gets "
+            "the model’s quickest plan, which may use another tyre."
+        )
+        st.caption(
+            "Dynamic rivals can stop early under SC/VSC or cover a chaser within 2 s on the following lap "
+            "if it costs at most 1 s against their plan. Your selected stop stays fixed."
+        )
+    try:
+        if traffic:
+            policies, outcomes = traffic_field(
+                model,
+                cars,
+                driver,
+                left,
+                fresh,
+                loss,
+                sc=sc / 100,
+                vsc=vsc / 100,
+                drag=drag,
+                ease=ease / 100,
+                dynamic=mode == "Dynamic",
+            )
+            ranks = {plan: result.ranks for plan, result in outcomes.items()}
+        else:
+            policies, pairs = reactive_field(
+                model, cars, left, loss, driver=driver, fresh=fresh, sc=sc / 100, vsc=vsc / 100
+            )
+            ranks = {plan: pair[int(mode == "Dynamic")] for plan, pair in pairs.items()}
     except ValueError as exc:
         st.caption(str(exc))
         return
@@ -62,12 +93,24 @@ def render(race, tower, lap, model, loss, focus):
     for plan, order in ranks.items():
         positions = order[:, idx]
         label = plan.label(lap)
-        rows.append(
-            {
-                "Strategy": label,
+        if traffic:
+            result = outcomes[plan]
+            details = {
+                "Mean finish": positions.mean(),
+                "Passes": result.passes[idx],
+                "Traffic (s)": result.lost[idx],
+                "Rivals changing %": 100 * result.changed.sum() / (len(cars) - 1),
+            }
+        else:
+            details = {
                 "Fixed mean": pairs[plan][0][:, idx].mean(),
                 "Dynamic mean": pairs[plan][1][:, idx].mean(),
                 "Rivals changing %": 100 * pairs[plan][2].sum() / (len(cars) - 1),
+            }
+        rows.append(
+            {
+                "Strategy": label,
+                **details,
                 "Win %": 100 * (positions == 1).mean(),
                 "Podium %": 100 * (positions <= 3).mean(),
                 "Top 10 %": 100 * (positions <= 10).mean(),
@@ -88,20 +131,34 @@ def render(race, tower, lap, model, loss, focus):
         yaxis=dict(tickformat=".0%", rangemode="tozero", title="Share of runs"),
     )
     st.plotly_chart(fig, key="field_distribution", width="stretch")
-    st.caption(
-        f"Chart and probabilities use {mode.lower()} rivals. Mean finish is shown for both policies. "
-        "Rivals changing % measures the average share that alter their stop under dynamic rules."
-    )
+    if traffic:
+        st.caption(
+            "Passes counts successful on-track moves per run, excluding pit cycles. Traffic sums dirty-air "
+            "and queue delays in seconds. Passing ease scales the chance of converting a projected overlap."
+        )
+    else:
+        st.caption(
+            f"Chart and probabilities use {mode.lower()} rivals. Mean finish is shown for both policies. "
+            "Rivals changing % measures the average share that alter their stop under dynamic rules."
+        )
     st.dataframe(pd.DataFrame(rows).round(2), hide_index=True, width="stretch")
     chosen = st.selectbox("Inspect projected order", [p.label(lap) for p in ranks], key="field_order")
     plan = next(p for p in ranks if p.label(lap) == chosen)
     order = ranks[plan]
+    if traffic:
+        stats = {
+            "Changed %": 100 * outcomes[plan].changed,
+            "Passes": outcomes[plan].passes,
+            "Traffic (s)": outcomes[plan].lost,
+        }
+    else:
+        stats = {"Changed %": 100 * pairs[plan][2] if mode == "Dynamic" else 0.0}
     full = pd.DataFrame(
         {
             "Driver": names,
             "Now": np.arange(1, len(names) + 1),
             "Initial plan": [(plan if n == driver else policies[n]).label(lap) for n in names],
-            "Changed %": 100 * pairs[plan][2] if mode == "Dynamic" else 0.0,
+            **stats,
             "Mean finish": order.mean(axis=0),
             "Win %": 100 * (order == 1).mean(axis=0),
             "Podium %": 100 * (order <= 3).mean(axis=0),
@@ -109,6 +166,13 @@ def render(race, tower, lap, model, loss, focus):
         }
     )
     st.dataframe(full.sort_values("Mean finish").round(2), hide_index=True, width="stretch", height=245)
+    if traffic:
+        st.caption(
+            "One adjacent pass per car per green lap. Dirty-air loss tapers to zero at 1 s. "
+            "SC/VSC freezes relative pace for one lap. No tyre inventory, blue flags, new retirements "
+            "or circuit-specific passing data. Scenario shares are uncalibrated."
+        )
+        return
     st.caption(
         "Elapsed-time ranking at equal distance. Current gaps include any timed lap deficit. "
         "Single-lap SC/VSC draws freeze relative pace and cut pit loss to 55%/70%. "
@@ -142,7 +206,7 @@ def history():
     st.caption(
         "Lower is better. Current holds running order. Fixed and dynamic use 1,000 paired draws with 1% SC "
         "and 1% VSC per lap. MAE and RMSE compare mean finish to recorded position. Podium Brier scores "
-        "top-three shares. Each driver at each checkpoint counts once."
+        "top-three shares. Traffic uses 1,000 multi-stop runs at 0.25 s maximum drag and 65% passing ease. Each driver at each checkpoint counts once."
     )
     detail = pd.DataFrame(
         [
@@ -152,7 +216,7 @@ def history():
                 "Scored": r["n"],
                 "Unranked": r["unranked"],
                 "Changed %": 100 * r["changed"],
-                **{k + " MAE": r[k][0] for k in ("Current", "Fixed", "Dynamic")},
+                **{k + " MAE": r[k][0] for k in ("Current", "Fixed", "Dynamic", "Traffic")},
             }
             for r in rows
         ]
@@ -160,7 +224,7 @@ def history():
     st.dataframe(detail.round(3), width="stretch", hide_index=True, height=230)
     st.caption(
         "Scoring excludes drivers without a recorded final position. They still affect the simulation. "
-        "Changed % covers all simulated drivers. Checkpoints from the same race are correlated."
+        "Changed % covers the original dynamic policy. Checkpoints from the same race are correlated."
     )
     st.caption(
         "All seasons · skipped checkpoints by reason · " + " · ".join(f"{k} {v}" for k, v in data["skipped"].items())

@@ -12,12 +12,13 @@ from gridpulse.pitwall.timing import timing_tower
 from gridpulse.stints.pace import clean_race_laps
 from gridpulse.undercut.analysis import pit_loss_now, pit_stops
 from gridpulse.undercut.field import reactive_field, runners
+from gridpulse.undercut.traffic import traffic_field
 from gridpulse.undercut.window import fit_tyre_model
 
 REPORT = Path(__file__).with_name("field_scores.json")
 
 
-def forecast(laps, lap, total, reference, seed):
+def forecast(laps, lap, total, reference, seed, *, include_traffic=False):
     known = laps[laps.LapNumber <= lap]
     if lap_status(known).get(lap) != "Green":
         return "Flag"
@@ -38,17 +39,24 @@ def forecast(laps, lap, total, reference, seed):
         return "Pit loss"
     cars = runners(tower, known, lap)
     _, results = reactive_field(model, cars, total - lap, loss, sc=0.01, vsc=0.01, runs=1000, seed=seed)
-    return [c.driver for c in cars], results[None]
+    predictions = results[None]
+    if include_traffic:
+        _, traffic = traffic_field(model, cars, None, total - lap, None, loss, sc=0.01, vsc=0.01, runs=1000, seed=seed)
+        predictions = (*predictions, traffic[None].ranks)
+    return [c.driver for c in cars], predictions
 
 
 def score(prediction, results):
-    names, (fixed, dynamic, changes) = prediction
+    names, (fixed, dynamic, changes, *extra) = prediction
     truth = results.set_index("Abbreviation").Position.reindex(names).to_numpy(dtype=float, na_value=np.nan)
     mask = np.isfinite(truth)
     if not mask.any():
         return None
     row = dict(n=int(mask.sum()), unranked=int((~mask).sum()), changed=float(changes.mean()))
-    for name, ranks in (("Current", np.arange(1, len(names) + 1)[None, :]), ("Fixed", fixed), ("Dynamic", dynamic)):
+    policies = {"Current": np.arange(1, len(names) + 1)[None, :], "Fixed": fixed, "Dynamic": dynamic}
+    if extra:
+        policies["Traffic"] = extra[0]
+    for name, ranks in policies.items():
         error = ranks.mean(axis=0)[mask] - truth[mask]
         brier = ((ranks[:, mask] <= 3).mean(axis=0) - (truth[mask] <= 3)) ** 2
         row[name] = [float(abs(error).mean()), float(np.sqrt((error**2).mean())), float(brier.mean())]
@@ -58,7 +66,9 @@ def score(prediction, results):
 def summary(rows):
     weights = [r["n"] for r in rows]
     output = []
-    for policy in ("Current", "Fixed", "Dynamic"):
+    for policy in ("Current", "Fixed", "Dynamic", "Traffic"):
+        if policy not in rows[0]:
+            continue
         metrics = np.asarray([r[policy] for r in rows])
         metrics[:, 1] **= 2
         mae, mse, brier = np.average(metrics, axis=0, weights=weights)
@@ -76,7 +86,12 @@ def run():
             for percent in (33, 50, 75):
                 lap = round(total * percent / 100)
                 prediction = forecast(
-                    data["laps"], lap, total, data["pit_loss_ref"], year * 10000 + rnd * 100 + percent
+                    data["laps"],
+                    lap,
+                    total,
+                    data["pit_loss_ref"],
+                    year * 10000 + rnd * 100 + percent,
+                    include_traffic=True,
                 )
                 if isinstance(prediction, str):
                     skipped[prediction] += 1
