@@ -4,10 +4,17 @@ Run with `gridpulse pitwall` (or `streamlit run gridpulse/pitwall/app.py`).
 """
 
 import html
+import sys
 import time
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+
+# The streamlit console script adds the script directory, which is two levels below the package root.
+_root = str(Path(__file__).resolve().parents[2])
+if _root not in sys.path:
+    sys.path.insert(0, _root)
 
 from gridpulse.pitwall.freshness import forget_stale_modules
 
