@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from gridpulse import engineering
-from gridpulse.pitwall import charts, driver_picker, explain, lab, radar_view, tables, ui
+from gridpulse.pitwall import charts, driver_picker, explain, field_view, lab, radar_view, tables, ui
 from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
 from gridpulse.pitwall.timing import stint_timeline
@@ -563,7 +563,9 @@ def strategy_view(race: RaceData, tower: pd.DataFrame, lap: int, focus: list[str
         ui.note(f"What-if {scenario} scenario active: testing {loss:.1f} s pit loss ({loss_source}). "
                 f"Actual track status on lap {lap} is {race.lap_status.get(lap, 'Unknown')}.")
 
-    ui.note('Compare conditional stop scenarios. Traffic, future safety cars and tyre availability are not simulated.')
+    with st.expander("Full-field simulation · finish positions & podium odds"):
+        field_view.render(race, tower, lap, model, base_loss, focus)
+    ui.note('The pit window below assumes clear air, fixed pit loss and available tyres.')
     if loss:
         proj_all = rejoin_projection(tower, loss)
         _focus_comparison(race, tower, lap, focus, loss, model, proj_all)

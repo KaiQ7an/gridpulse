@@ -22,6 +22,33 @@ and other championships are planned additions.
 
 ## Strategy lab
 
+### Full-field finish simulation
+
+Open **Race replay → Strategy → Full-field simulation** at the **2026 Japanese GP, lap 9**
+for 22 running cars, or the **2025 Bahrain GP, lap 23** for 20. Pick a driver and a
+final compound. Compare the next stop with waiting three or five additional laps,
+staying out when eligible, and the quickest dry plan on the fitted clock. Select
+a strategy below the histogram to see all runners’ mean finish and shares of wins,
+podiums and top-ten finishes.
+
+Each plan gets 5,000 paired runs. Rivals minimise green-flag elapsed time over zero
+or one more stop, respecting the two-compound rule unless wet tyres were used.
+Rivals keep those plans across scenarios. The same flag timeline affects every car.
+The field controls use the current green pit loss independently of the pit-window
+what-if selector. One-lap SC and VSC events freeze relative pace and discount stops.
+The engine sums independent Gaussian lap noise over green laps, with one service
+shock per car. Equal projected times retain the current order.
+
+Every running car must have dry pace, a known tyre age and a timed gap. Completed
+lap gaps already capture lapped cars’ time deficits. Retired cars drop out. A pending
+stop, missing data or a non-green lap pauses projections. The simulator compares
+clocks at equal distance. It omits passing constraints, traffic, future retirements,
+exceptional event rules, tyre inventory, and uncertainty in fitted parameters.
+The full-field shares are conditional simulation outputs. The two-car temperature
+adjustment below applies only to the undercut checkpoint.
+
+### Two-car undercuts
+
 Try the **2025 Bahrain GP, lap 23** in Race replay. Open **Strategy → Advanced strategy**
 and select a battle. The Monte Carlo panel compares pitting next lap with waiting three or
 five more laps when distance permits. Each plan uses the same 5,000 random draws. The
