@@ -7,8 +7,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from gridpulse import snapshots
 from gridpulse.undercut.field import reactive_field, runners, stay_allowed
 from gridpulse.undercut.field_backtest import REPORT, summary
+from gridpulse.undercut.passing import PROFILE, estimate
 from gridpulse.undercut.traffic import traffic_field
 from gridpulse.undercut.window import DRY, compounds_allowed
 
@@ -44,7 +46,23 @@ def render(race, tower, lap, model, loss, focus):
     if traffic:
         x, y = st.columns(2)
         drag = x.slider("Maximum dirty-air loss (s/lap)", 0.0, 1.0, 0.25, 0.05, key="field_drag")
-        ease = y.slider("Passing ease (%)", 0, 100, 65, 5, key="field_ease")
+        meta = snapshots.race_metadata(race.year, race.round_number) or {}
+        profile = estimate(json.loads(PROFILE.read_text()), race.year, meta.get("circuit_key"))
+        if profile["n"]:
+            enabled = y.toggle("Use circuit history", key="field_history")
+            years = ", ".join(map(str, profile["years"]))
+            st.caption(
+                f"{race.location} · {years} · {profile['flips']} order reversals in {profile['n']} close pairs "
+                f"({profile['flips'] / profile['n']:.1%} vs {profile['global_rate']:.1%} across circuits). "
+                f"Suggested ease {profile['ease']:.1%}. This scales the simulator, not the probability of a pass."
+            )
+        else:
+            enabled = False
+            st.caption("No earlier clean close pairs for this circuit. Manual passing ease applies.")
+        if enabled:
+            ease = profile["ease"] * 100
+        else:
+            ease = y.slider("Passing ease (%)", 0, 100, 65, 5, key="field_ease")
         st.caption(
             f"{len(cars)} cars · {left} laps left · {loss:.1f} s green pit loss · 1,000 paired runs per plan. "
             "Compare the fastest clear-air schedules with up to two more stops, pitting next lap and "
@@ -206,7 +224,7 @@ def history():
     st.caption(
         "Lower is better. Current holds running order. Fixed and dynamic use 1,000 paired draws with 1% SC "
         "and 1% VSC per lap. MAE and RMSE compare mean finish to recorded position. Podium Brier scores "
-        "top-three shares. Traffic uses 1,000 multi-stop runs at 0.25 s maximum drag and 65% passing ease. Each driver at each checkpoint counts once."
+        "top-three shares. Traffic uses 1,000 multi-stop runs at 0.25 s maximum drag and 65% passing ease. Circuit uses the same draws with earlier seasons’ passing estimates. Each driver at each checkpoint counts once."
     )
     detail = pd.DataFrame(
         [
@@ -216,7 +234,9 @@ def history():
                 "Scored": r["n"],
                 "Unranked": r["unranked"],
                 "Changed %": 100 * r["changed"],
-                **{k + " MAE": r[k][0] for k in ("Current", "Fixed", "Dynamic", "Traffic")},
+                "Earlier pairs": r["history"],
+                "Ease %": 100 * r["ease"],
+                **{k + " MAE": r[k][0] for k in ("Current", "Fixed", "Dynamic", "Traffic", "Circuit")},
             }
             for r in rows
         ]

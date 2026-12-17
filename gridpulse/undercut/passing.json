@@ -1,0 +1,653 @@
+[
+ {
+  "year": 2023,
+  "key": 63,
+  "location": "Sakhir",
+  "n": 117,
+  "flips": 16
+ },
+ {
+  "year": 2023,
+  "key": 149,
+  "location": "Jeddah",
+  "n": 200,
+  "flips": 28
+ },
+ {
+  "year": 2023,
+  "key": 10,
+  "location": "Melbourne",
+  "n": 233,
+  "flips": 24
+ },
+ {
+  "year": 2023,
+  "key": 144,
+  "location": "Baku",
+  "n": 162,
+  "flips": 9
+ },
+ {
+  "year": 2023,
+  "key": 151,
+  "location": "Miami",
+  "n": 255,
+  "flips": 43
+ },
+ {
+  "year": 2023,
+  "key": 22,
+  "location": "Monaco",
+  "n": 164,
+  "flips": 2
+ },
+ {
+  "year": 2023,
+  "key": 15,
+  "location": "Barcelona",
+  "n": 153,
+  "flips": 41
+ },
+ {
+  "year": 2023,
+  "key": 23,
+  "location": "Montréal",
+  "n": 291,
+  "flips": 13
+ },
+ {
+  "year": 2023,
+  "key": 19,
+  "location": "Spielberg",
+  "n": 218,
+  "flips": 29
+ },
+ {
+  "year": 2023,
+  "key": 2,
+  "location": "Silverstone",
+  "n": 136,
+  "flips": 10
+ },
+ {
+  "year": 2023,
+  "key": 4,
+  "location": "Budapest",
+  "n": 124,
+  "flips": 13
+ },
+ {
+  "year": 2023,
+  "key": 7,
+  "location": "Spa-Francorchamps",
+  "n": 132,
+  "flips": 34
+ },
+ {
+  "year": 2023,
+  "key": 55,
+  "location": "Zandvoort",
+  "n": 187,
+  "flips": 37
+ },
+ {
+  "year": 2023,
+  "key": 39,
+  "location": "Monza",
+  "n": 256,
+  "flips": 17
+ },
+ {
+  "year": 2023,
+  "key": 61,
+  "location": "Marina Bay",
+  "n": 259,
+  "flips": 14
+ },
+ {
+  "year": 2023,
+  "key": 46,
+  "location": "Suzuka",
+  "n": 76,
+  "flips": 14
+ },
+ {
+  "year": 2023,
+  "key": 150,
+  "location": "Lusail",
+  "n": 119,
+  "flips": 37
+ },
+ {
+  "year": 2023,
+  "key": 9,
+  "location": "Austin",
+  "n": 116,
+  "flips": 27
+ },
+ {
+  "year": 2023,
+  "key": 65,
+  "location": "Mexico City",
+  "n": 312,
+  "flips": 38
+ },
+ {
+  "year": 2023,
+  "key": 14,
+  "location": "São Paulo",
+  "n": 169,
+  "flips": 18
+ },
+ {
+  "year": 2023,
+  "key": 152,
+  "location": "Las Vegas",
+  "n": 214,
+  "flips": 43
+ },
+ {
+  "year": 2023,
+  "key": 70,
+  "location": "Yas Island",
+  "n": 195,
+  "flips": 41
+ },
+ {
+  "year": 2024,
+  "key": 63,
+  "location": "Sakhir",
+  "n": 151,
+  "flips": 18
+ },
+ {
+  "year": 2024,
+  "key": 149,
+  "location": "Jeddah",
+  "n": 244,
+  "flips": 17
+ },
+ {
+  "year": 2024,
+  "key": 10,
+  "location": "Melbourne",
+  "n": 96,
+  "flips": 4
+ },
+ {
+  "year": 2024,
+  "key": 46,
+  "location": "Suzuka",
+  "n": 130,
+  "flips": 32
+ },
+ {
+  "year": 2024,
+  "key": 49,
+  "location": "Shanghai",
+  "n": 90,
+  "flips": 11
+ },
+ {
+  "year": 2024,
+  "key": 151,
+  "location": "Miami",
+  "n": 298,
+  "flips": 19
+ },
+ {
+  "year": 2024,
+  "key": 6,
+  "location": "Imola",
+  "n": 174,
+  "flips": 21
+ },
+ {
+  "year": 2024,
+  "key": 22,
+  "location": "Monaco",
+  "n": 374,
+  "flips": 3
+ },
+ {
+  "year": 2024,
+  "key": 23,
+  "location": "Montréal",
+  "n": 69,
+  "flips": 6
+ },
+ {
+  "year": 2024,
+  "key": 15,
+  "location": "Barcelona",
+  "n": 152,
+  "flips": 40
+ },
+ {
+  "year": 2024,
+  "key": 19,
+  "location": "Spielberg",
+  "n": 199,
+  "flips": 22
+ },
+ {
+  "year": 2024,
+  "key": 2,
+  "location": "Silverstone",
+  "n": 172,
+  "flips": 17
+ },
+ {
+  "year": 2024,
+  "key": 4,
+  "location": "Budapest",
+  "n": 167,
+  "flips": 25
+ },
+ {
+  "year": 2024,
+  "key": 7,
+  "location": "Spa-Francorchamps",
+  "n": 167,
+  "flips": 15
+ },
+ {
+  "year": 2024,
+  "key": 55,
+  "location": "Zandvoort",
+  "n": 255,
+  "flips": 31
+ },
+ {
+  "year": 2024,
+  "key": 39,
+  "location": "Monza",
+  "n": 150,
+  "flips": 26
+ },
+ {
+  "year": 2024,
+  "key": 144,
+  "location": "Baku",
+  "n": 176,
+  "flips": 27
+ },
+ {
+  "year": 2024,
+  "key": 61,
+  "location": "Marina Bay",
+  "n": 185,
+  "flips": 15
+ },
+ {
+  "year": 2024,
+  "key": 9,
+  "location": "Austin",
+  "n": 103,
+  "flips": 20
+ },
+ {
+  "year": 2024,
+  "key": 65,
+  "location": "Mexico City",
+  "n": 168,
+  "flips": 35
+ },
+ {
+  "year": 2024,
+  "key": 14,
+  "location": "São Paulo",
+  "n": 0,
+  "flips": 0
+ },
+ {
+  "year": 2024,
+  "key": 152,
+  "location": "Las Vegas",
+  "n": 192,
+  "flips": 35
+ },
+ {
+  "year": 2024,
+  "key": 150,
+  "location": "Lusail",
+  "n": 76,
+  "flips": 6
+ },
+ {
+  "year": 2024,
+  "key": 70,
+  "location": "Yas Island",
+  "n": 88,
+  "flips": 21
+ },
+ {
+  "year": 2025,
+  "key": 10,
+  "location": "Melbourne",
+  "n": 2,
+  "flips": 1
+ },
+ {
+  "year": 2025,
+  "key": 49,
+  "location": "Shanghai",
+  "n": 123,
+  "flips": 18
+ },
+ {
+  "year": 2025,
+  "key": 46,
+  "location": "Suzuka",
+  "n": 176,
+  "flips": 10
+ },
+ {
+  "year": 2025,
+  "key": 63,
+  "location": "Sakhir",
+  "n": 271,
+  "flips": 41
+ },
+ {
+  "year": 2025,
+  "key": 149,
+  "location": "Jeddah",
+  "n": 155,
+  "flips": 26
+ },
+ {
+  "year": 2025,
+  "key": 151,
+  "location": "Miami Gardens",
+  "n": 34,
+  "flips": 3
+ },
+ {
+  "year": 2025,
+  "key": 6,
+  "location": "Imola",
+  "n": 282,
+  "flips": 40
+ },
+ {
+  "year": 2025,
+  "key": 22,
+  "location": "Monaco",
+  "n": 337,
+  "flips": 1
+ },
+ {
+  "year": 2025,
+  "key": 15,
+  "location": "Barcelona",
+  "n": 154,
+  "flips": 25
+ },
+ {
+  "year": 2025,
+  "key": 23,
+  "location": "Montréal",
+  "n": 281,
+  "flips": 28
+ },
+ {
+  "year": 2025,
+  "key": 19,
+  "location": "Spielberg",
+  "n": 196,
+  "flips": 26
+ },
+ {
+  "year": 2025,
+  "key": 2,
+  "location": "Silverstone",
+  "n": 18,
+  "flips": 3
+ },
+ {
+  "year": 2025,
+  "key": 7,
+  "location": "Spa-Francorchamps",
+  "n": 119,
+  "flips": 9
+ },
+ {
+  "year": 2025,
+  "key": 4,
+  "location": "Budapest",
+  "n": 325,
+  "flips": 32
+ },
+ {
+  "year": 2025,
+  "key": 55,
+  "location": "Zandvoort",
+  "n": 349,
+  "flips": 19
+ },
+ {
+  "year": 2025,
+  "key": 39,
+  "location": "Monza",
+  "n": 255,
+  "flips": 15
+ },
+ {
+  "year": 2025,
+  "key": 144,
+  "location": "Baku",
+  "n": 175,
+  "flips": 15
+ },
+ {
+  "year": 2025,
+  "key": 61,
+  "location": "Marina Bay",
+  "n": 213,
+  "flips": 17
+ },
+ {
+  "year": 2025,
+  "key": 9,
+  "location": "Austin",
+  "n": 130,
+  "flips": 20
+ },
+ {
+  "year": 2025,
+  "key": 65,
+  "location": "Mexico City",
+  "n": 135,
+  "flips": 36
+ },
+ {
+  "year": 2025,
+  "key": 14,
+  "location": "São Paulo",
+  "n": 236,
+  "flips": 36
+ },
+ {
+  "year": 2025,
+  "key": 152,
+  "location": "Las Vegas",
+  "n": 125,
+  "flips": 14
+ },
+ {
+  "year": 2025,
+  "key": 150,
+  "location": "Lusail",
+  "n": 256,
+  "flips": 2
+ },
+ {
+  "year": 2025,
+  "key": 70,
+  "location": "Yas Island",
+  "n": 258,
+  "flips": 48
+ },
+ {
+  "year": 2026,
+  "key": 10,
+  "location": "Melbourne",
+  "n": 85,
+  "flips": 14
+ },
+ {
+  "year": 2026,
+  "key": 49,
+  "location": "Shanghai",
+  "n": 160,
+  "flips": 32
+ },
+ {
+  "year": 2026,
+  "key": 46,
+  "location": "Suzuka",
+  "n": 307,
+  "flips": 38
+ },
+ {
+  "year": 2026,
+  "key": 151,
+  "location": "Miami Gardens",
+  "n": 128,
+  "flips": 25
+ },
+ {
+  "year": 2026,
+  "key": 23,
+  "location": "Montréal",
+  "n": 113,
+  "flips": 21
+ },
+ {
+  "year": 2026,
+  "key": 22,
+  "location": "Monte Carlo",
+  "n": 194,
+  "flips": 2
+ },
+ {
+  "year": 2026,
+  "key": 15,
+  "location": "Barcelona",
+  "n": 116,
+  "flips": 19
+ },
+ {
+  "year": 2026,
+  "key": 19,
+  "location": "Spielberg",
+  "n": 142,
+  "flips": 21
+ },
+ {
+  "year": 2026,
+  "key": 2,
+  "location": "Silverstone",
+  "n": 103,
+  "flips": 14
+ },
+ {
+  "year": 2026,
+  "key": 7,
+  "location": "Spa-Francorchamps",
+  "n": 146,
+  "flips": 25
+ },
+ {
+  "year": 2026,
+  "key": 4,
+  "location": "Budapest",
+  "n": 181,
+  "flips": 27
+ },
+ {
+  "year": 2026,
+  "key": 55,
+  "location": "Zandvoort",
+  "n": 186,
+  "flips": 24
+ },
+ {
+  "year": 2026,
+  "key": 39,
+  "location": "Monza",
+  "n": 207,
+  "flips": 52
+ },
+ {
+  "year": 2026,
+  "key": 153,
+  "location": "Madrid",
+  "n": 119,
+  "flips": 8
+ },
+ {
+  "year": 2026,
+  "key": 144,
+  "location": "Baku",
+  "n": 197,
+  "flips": 22
+ },
+ {
+  "year": 2026,
+  "key": 12,
+  "location": "Kuala Lumpur",
+  "n": 94,
+  "flips": 22
+ },
+ {
+  "year": 2026,
+  "key": 61,
+  "location": "Marina Bay",
+  "n": 145,
+  "flips": 19
+ },
+ {
+  "year": 2026,
+  "key": 9,
+  "location": "Austin",
+  "n": 101,
+  "flips": 26
+ },
+ {
+  "year": 2026,
+  "key": 65,
+  "location": "Mexico City",
+  "n": 280,
+  "flips": 21
+ },
+ {
+  "year": 2026,
+  "key": 14,
+  "location": "São Paulo",
+  "n": 102,
+  "flips": 23
+ },
+ {
+  "year": 2026,
+  "key": 152,
+  "location": "Las Vegas",
+  "n": 381,
+  "flips": 75
+ },
+ {
+  "year": 2026,
+  "key": 150,
+  "location": "Lusail",
+  "n": 129,
+  "flips": 17
+ },
+ {
+  "year": 2026,
+  "key": 70,
+  "location": "Yas Marina",
+  "n": 168,
+  "flips": 23
+ }
+]

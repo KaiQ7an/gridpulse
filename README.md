@@ -76,6 +76,24 @@ without adding a pass. Neutralised laps freeze track gaps but permit pit stops.
 These are adjustable lap-level assumptions. The model does not resolve individual
 corners, blue flags, tyre stock, new retirements or circuit-specific passing rates.
 
+### Circuit passing history
+
+Enable **Use circuit history** under **Multi-stop · traffic & overtaking** to compare
+with the manual 65% setting. For each venue, only earlier seasons contribute.
+The [profile](gridpulse/undercut/passing.json) uses 93 saved GPs from 2023–2026.
+It counts adjacent cars separated by up to one second at a lap crossing, then
+checks whether the order reverses by the next crossing. Both cars must have timed,
+accurate dry laps under green with no pit entry, pit exit or stint change. The
+opening lap is excluded. This proxy can include team orders or mistakes and
+cannot see moves reversed before the line.
+
+We add 150 observations at the earlier global reversal rate to shrink small samples
+towards the field. Passing ease is 0.65 times the smoothed local rate divided by
+the global rate, bounded to 0.15–0.95. Missing history falls back to 0.65.
+This heuristic changes the chance of converting a simulated overlap. It does
+not estimate the probability of passing directly. Rebuild the profile first
+with `python -m gridpulse.undercut.passing`.
+
 ### Full-field historical check
 
 Open **About → Full-field backtest** to filter by year and race distance.
@@ -96,6 +114,11 @@ SC and VSC chances of 1% each per lap.
 | Fixed | 1.595 | 2.515 | 0.04348 |
 | Dynamic | 1.588 | 2.506 | 0.04288 |
 | Traffic | 1.557 | 2.472 | 0.04144 |
+| Circuit | 1.553 | 2.465 | 0.04165 |
+
+Circuit repeats Traffic with the same draws and prior-season passing estimates.
+Three checkpoints used the fallback. The change in finish error is small and
+podium Brier worsens slightly, so the circuit setting remains opt-in.
 
 Of 213 checkpoints, 109 from 59 races qualified. We skipped 68 with pit entries,
 26 with non-green or unknown flags, 9 with unsuitable tyre data and 1 without

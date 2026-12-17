@@ -12,13 +12,14 @@ from gridpulse.pitwall.timing import timing_tower
 from gridpulse.stints.pace import clean_race_laps
 from gridpulse.undercut.analysis import pit_loss_now, pit_stops
 from gridpulse.undercut.field import reactive_field, runners
+from gridpulse.undercut.passing import PROFILE, estimate
 from gridpulse.undercut.traffic import traffic_field
 from gridpulse.undercut.window import fit_tyre_model
 
 REPORT = Path(__file__).with_name("field_scores.json")
 
 
-def forecast(laps, lap, total, reference, seed, *, include_traffic=False):
+def forecast(laps, lap, total, reference, seed, *, include_traffic=False, circuit_ease=None):
     known = laps[laps.LapNumber <= lap]
     if lap_status(known).get(lap) != "Green":
         return "Flag"
@@ -43,6 +44,11 @@ def forecast(laps, lap, total, reference, seed, *, include_traffic=False):
     if include_traffic:
         _, traffic = traffic_field(model, cars, None, total - lap, None, loss, sc=0.01, vsc=0.01, runs=1000, seed=seed)
         predictions = (*predictions, traffic[None].ranks)
+        if circuit_ease is not None:
+            _, circuit = traffic_field(
+                model, cars, None, total - lap, None, loss, sc=0.01, vsc=0.01, runs=1000, seed=seed, ease=circuit_ease
+            )
+            predictions = (*predictions, circuit[None].ranks)
     return [c.driver for c in cars], predictions
 
 
@@ -56,6 +62,8 @@ def score(prediction, results):
     policies = {"Current": np.arange(1, len(names) + 1)[None, :], "Fixed": fixed, "Dynamic": dynamic}
     if extra:
         policies["Traffic"] = extra[0]
+    if len(extra) > 1:
+        policies["Circuit"] = extra[1]
     for name, ranks in policies.items():
         error = ranks.mean(axis=0)[mask] - truth[mask]
         brier = ((ranks[:, mask] <= 3).mean(axis=0) - (truth[mask] <= 3)) ** 2
@@ -66,7 +74,7 @@ def score(prediction, results):
 def summary(rows):
     weights = [r["n"] for r in rows]
     output = []
-    for policy in ("Current", "Fixed", "Dynamic", "Traffic"):
+    for policy in ("Current", "Fixed", "Dynamic", "Circuit", "Traffic"):
         if policy not in rows[0]:
             continue
         metrics = np.asarray([r[policy] for r in rows])
@@ -79,10 +87,12 @@ def summary(rows):
 def run():
     rows = []
     skipped = Counter()
+    history = json.loads(PROFILE.read_text())
     for year, count in [(2024, 24), (2025, 24), (2026, 23)]:
         for rnd in range(1, count + 1):
             data = snapshots.load_race(year, rnd, "R")
             total = data["total_laps"]
+            setting = estimate(history, year, data["circuit_key"])
             for percent in (33, 50, 75):
                 lap = round(total * percent / 100)
                 prediction = forecast(
@@ -92,13 +102,24 @@ def run():
                     data["pit_loss_ref"],
                     year * 10000 + rnd * 100 + percent,
                     include_traffic=True,
+                    circuit_ease=setting["ease"],
                 )
                 if isinstance(prediction, str):
                     skipped[prediction] += 1
                     continue
                 metrics = score(prediction, data["results"])
                 if metrics:
-                    rows.append(dict(year=year, round=rnd, lap=lap, percent=percent, **metrics))
+                    rows.append(
+                        dict(
+                            year=year,
+                            round=rnd,
+                            lap=lap,
+                            percent=percent,
+                            ease=setting["ease"],
+                            history=setting["n"],
+                            **metrics,
+                        )
+                    )
                 else:
                     skipped["Unranked"] += 1
             print(year, rnd, len(rows), flush=True)
