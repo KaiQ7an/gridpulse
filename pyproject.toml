@@ -39,7 +39,7 @@ Repository = "https://github.com/KaiQ7an/gridpulse"
 include = ["gridpulse*"]
 
 [tool.setuptools.package-data]
-"gridpulse.undercut" = ["evaluation.json", "field_scores.json", "passing.json"]
+"gridpulse.undercut" = ["evaluation.json", "field_scores.json", "passing.json", "conditions.json"]
 "gridpulse" = ["milestones.json"]
 "gridpulse.pitwall" = ["assets/*.css", "assets/logos/*.jpg", "assets/logos/f1/*.webp"]
 "gridpulse.pitwall.tower" = ["index.html"]

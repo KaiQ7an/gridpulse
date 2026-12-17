@@ -8,6 +8,8 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from gridpulse import snapshots
+from gridpulse.pitwall.conditions_view import forecast
+from gridpulse.undercut.conditions import REPORT as CONDITIONS
 from gridpulse.undercut.field import reactive_field, runners, stay_allowed
 from gridpulse.undercut.field_backtest import REPORT, summary
 from gridpulse.undercut.passing import PROFILE, estimate
@@ -39,8 +41,18 @@ def render(race, tower, lap, model, loss, focus):
     car = cars[idx]
     choices = list(DRY) if stay_allowed(car) else compounds_allowed(car.used)
     fresh = b.selectbox("Final tyre", choices, index=len(choices) - 1, key="field_tyre")
-    sc = c.slider("Field SC per lap (%)", 0, 20, 0, key="field_sc")
-    vsc = d.slider("Field VSC per lap (%)", 0, 20, 0, key="field_vsc")
+    _, _, risk = forecast(race, lap)
+    if risk and st.toggle("Use current SC/VSC estimates for all remaining laps", key="field_risk"):
+        probs = risk[0]
+        sc, vsc = float(probs[1]) * 100, float(probs[2]) * 100
+        c.metric("SC per lap", f"{sc:.2f}%")
+        d.metric("VSC per lap", f"{vsc:.2f}%")
+        st.caption(
+            "This scenario holds next-lap risk constant to the finish. Each simulated neutralisation lasts one lap."
+        )
+    else:
+        sc = c.slider("Field SC per lap (%)", 0, 20, 0, key="field_sc")
+        vsc = d.slider("Field VSC per lap (%)", 0, 20, 0, key="field_vsc")
     mode = st.radio("Rival strategy", ["Dynamic", "Fixed"], horizontal=True, key="field_policy")
     traffic = st.toggle("Multi-stop · traffic & overtaking", key="field_traffic")
     if traffic:
@@ -248,4 +260,13 @@ def history():
     )
     st.caption(
         "All seasons · skipped checkpoints by reason · " + " · ".join(f"{k} {v}" for k, v in data["skipped"].items())
+    )
+
+
+def risk_history():
+    st.dataframe(pd.DataFrame(json.loads(CONDITIONS.read_text())["scores"]).round(7), hide_index=True, width="stretch")
+    st.caption(
+        "One forecast per green lap with a known next lap. The event is SC or VSC on that next lap. "
+        "Both Brier scores use only prior seasons for fitting. Baseline is their overall event frequency. "
+        "Lower scores are better. These tests are independent of the finish-position benchmark."
     )

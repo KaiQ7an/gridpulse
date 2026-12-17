@@ -22,6 +22,29 @@ and other championships are planned additions.
 
 ## Strategy lab
 
+### Safety car risk and tyre crossover
+
+Open **Race replay → Strategy → Safety car risk & tyre crossover**. On a green
+lap, the panel estimates the chance that the next lap is labelled SC or VSC.
+It uses the latest rain and track temperature sample at or before the leader’s
+crossing, ignoring observations over three minutes old. For race third, circuit,
+rain sensor and track temperature band (below 25 °C, 25 to under 40 °C, or hotter),
+each available group gets 100 pseudo-observations at the prior seasons’ overall
+frequency. The estimates are averaged. These are timing flags, not accident reports.
+The optional full-field switch holds the current estimates constant over remaining
+laps. Manual inputs are the default.
+
+The tyre tool compares holding the current tyre with changing at the end of a lap
+and optionally switching back. Select the dry, intermediate or wet transition
+and specify the window and assumed pace differences. The tyre names label scenarios.
+A rain sensor alone cannot determine surface water or predict the fastest tyre.
+
+**About → Safety car risk** scores the combined SC/VSC forecast against the
+prior-season frequency on 3,669 eligible laps in 2024–2026. There are only 54
+positive labels. The Brier differences are very small and the baseline wins in
+2024. Rebuild the bundled report from local 2023–2026 snapshots with
+`python -m gridpulse.undercut.conditions`.
+
 ### Full-field finish simulation
 
 Open **Race replay → Strategy → Full-field simulation** at the **2026 Japanese GP, lap 9**

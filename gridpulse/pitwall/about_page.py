@@ -39,7 +39,7 @@ pages: dict = {}
 
 
 def render() -> None:
-    from gridpulse.pitwall.field_view import history
+    from gridpulse.pitwall.field_view import history, risk_history
     from gridpulse.pitwall.lab import evaluation
 
     ui.sidebar_brand("Motorsport data & analysis")
@@ -59,6 +59,8 @@ def render() -> None:
         evaluation()
     with st.expander("Full-field backtest · dynamic vs fixed rivals"):
         history()
+    with st.expander("Safety car risk · next-lap backtest"):
+        risk_history()
 
     ui.label("Featured strategy moments")
     cols = st.columns(len(FEATURED), gap="small")
