@@ -3,7 +3,7 @@
 import pandas as pd
 import streamlit as st
 
-from gridpulse.pitwall import charts, explain, ui
+from gridpulse.pitwall import charts, explain, lab, ui
 from gridpulse.undercut.radar import undercut_radar
 from gridpulse.undercut.window import DRY
 
@@ -78,3 +78,4 @@ def render(race, tower: pd.DataFrame, lap: int, model, focus: list[str]) -> None
         detail = detail.assign(Chaser=detail.Chaser.map(explain.names(race)), Ahead=detail.Ahead.map(explain.names(race)))
         st.dataframe(detail.rename(columns={'Margin': 'Ahead after response (s)', 'Low': 'Model low (s)',
                                             'High': 'Model high (s)'}), hide_index=True, width='stretch')
+    lab.scenarios(race, lap, tower, shown, compound, delay, extra, model)

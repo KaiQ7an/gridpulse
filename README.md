@@ -20,6 +20,45 @@ and other championships are planned additions.
 
 </div>
 
+## Strategy lab
+
+Try the **2025 Bahrain GP, lap 23** in Race replay. Open **Strategy → Advanced strategy**
+and select a battle. The Monte Carlo panel compares pitting next lap with waiting three or
+five more laps when distance permits. Each plan uses the same 5,000 random draws. The
+opponent's stop stays fixed. The common finish line is eight laps ahead or the race end,
+whichever comes first. A positive margin means the chasing car leads on elapsed time.
+
+Open **Pit stops → Pit crew intelligence** at lap 50 for service distributions and a
+counterfactual. Reduce the first car's stationary time while holding every other clock
+fixed. A flip only describes the order at the end of the rival's out-lap. Same-lap
+teammate stops flag possible stacking. Lane excess includes transit variation and cannot
+isolate queue time or assign fault. Missing service measurements stay missing.
+
+**About → Model evaluation** compares the 2024 and 2025 seasons. Rebuild the
+[scorecard](gridpulse/undercut/evaluation.json) from the 48 saved Grands Prix with
+`GRIDPULSE_OFFLINE=1 python -m gridpulse.undercut.evaluation` from the project environment.
+
+| Season | Next clean lap MAE vs last lap (s) | Pit lap MAE vs even split (laps) | Undercuts | Brier vs 0.250 |
+| --- | --- | --- | --- | --- |
+| 2024 | 0.459 vs 0.413 | 4.366 vs 4.700 | 82 | 0.205 |
+| 2025 | 0.454 vs 0.356 | 5.339 vs 5.292 | 66 | 0.268 |
+
+Lower is better. In 2025, the highest probability bin averaged 95% but only 11 of 17
+first stoppers emerged ahead. Treat simulated shares as sensitivity checks. The replay
+fits use laps available before the decision. The offline undercut check conditions on
+actual compounds and stop schedules, compares clocks just after the second out-lap and
+excludes non-green exchanges. P95 measures one 5,000-draw plan, excluding fitting, data
+loading and rendering. Timings vary by machine.
+
+### Assumptions
+
+The simulator uses fixed fitted tyre parameters and independent Gaussian lap and service
+shocks. Common track evolution cancels. Optional quadratic wear, dirty-air loss inside
+one second and uniform out-lap traffic are scenario inputs. Each simulated lap draws
+one shared flag state. SC and VSC freeze relative pace and scale green loss to 55% and
+70% respectively for that lap. Real deployments can last longer and compress gaps.
+There is no full-field passing, tyre inventory or retirement model.
+
 ## What GridPulse adds to timing data
 
 | Question | Implementation | Evidence and limits |

@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 
 from gridpulse import engineering
-from gridpulse.pitwall import charts, driver_picker, explain, radar_view, tables, ui
+from gridpulse.pitwall import charts, driver_picker, explain, lab, radar_view, tables, ui
 from gridpulse.pitwall.closing import closing_trends
 from gridpulse.pitwall.data import RaceData
 from gridpulse.pitwall.timing import stint_timeline
@@ -283,6 +283,7 @@ def pits_view(race: RaceData, lap: int, focus: list[str]) -> None:
         ui.note("None of the focus drivers has stopped yet.")
     else:
         tables.pit_table(shown, race.team_colors, lap)
+    lab.crews(race, lap)
 
     column = "Stationary" if still and stops["Stationary"].notna().any() else "LaneTime"
     with st.container(horizontal=True, vertical_alignment="center"):

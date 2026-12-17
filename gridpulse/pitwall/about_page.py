@@ -39,6 +39,8 @@ pages: dict = {}
 
 
 def render() -> None:
+    from gridpulse.pitwall.lab import evaluation
+
     ui.sidebar_brand("Motorsport data & analysis")
     ui.sidebar_footer(st.session_state.get("racing_series", "Formula 1"))
     ui.header(NAME, "What can you do here?", "Replay decisions, compare laps and check race results.")
@@ -52,6 +54,8 @@ def render() -> None:
     cards(SEASON)
     ui.label("DTM · championship & race weekends")
     cards(DTM_GUIDE)
+    with st.expander("Model evaluation · pace, pit windows & undercuts"):
+        evaluation()
 
     ui.label("Featured strategy moments")
     cols = st.columns(len(FEATURED), gap="small")
